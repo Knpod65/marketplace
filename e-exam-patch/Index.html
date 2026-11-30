@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="th">
 <head>
   <base target="_top">
   <meta charset="utf-8">
@@ -137,6 +137,9 @@
 <style id="prototype-design-overrides">
   :root{
     --ink:#1a2136;--ink-soft:#3c4560;--muted:#666f85;
+    --ok-border:#d3e8dc;--ok-bg:#f1fbf6;--ok-text:#1f5a40;
+    --danger-border:#efc8cf;--danger-bg:#fff4f6;--danger-text:#943c4c;--warn-text:#8a5a14;
+    --locked-bg:#f6f7fa;--locked-text:#5a6277;
     /* Faculty color per th.wikipedia.org's infobox for this faculty: "สีกรมท่า"
        (a traditional Thai navy/indigo), not CMU's own university purple
        (#9E76B4, "สีม่วงดอกรัก" per cmu.ac.th/content/images/university/cmucolor.pdf).
@@ -451,7 +454,7 @@
     .instructor-stats{grid-template-columns:1fr}.instructor-responsibility{display:grid}.priority-task{grid-template-columns:30px minmax(0,1fr)}.priority-task button{grid-column:2}
   }
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js" integrity="sha384-uLiAv4VcjM5H2Jsqzl8EajEaxPugj1CIzQaCjQ8c5//vC+elhxO5pZfXGxoLQi1W" crossorigin="anonymous"></script>
 </head>
 <body>
 
@@ -1105,7 +1108,8 @@ var state = { token: localStorage.getItem(SESSION_KEY) || null, profile: null, r
       var active = Boolean(session.active);
       var dates = [];
       if (session.openAt) dates.push('เปิด ' + fmtDateTimeIntl_(session.openAt));
-      if (session.closeAt) dates.push('ปิด ' + fmtDateTimeIntl_(session.closeAt));
+      if (session.closeAt) dates.push('ปิดเลือกวัน/เวลา ' + fmtDateTimeIntl_(session.closeAt));
+      if (session.filesCloseAt) dates.push('ปิดรับข้อสอบ ' + fmtDateTimeIntl_(session.filesCloseAt));
       var action = active
         ? '<button type="button" class="btn-primary" onclick="enterAdminActiveSession()">เข้าสู่รอบสอบ <span aria-hidden="true">→</span></button>'
         : '<button type="button" class="btn-secondary" data-session-id="' + escapeHtml(session.sessionId) + '" data-session-name="' + escapeHtml(session.name || session.sessionId) + '" onclick="activateAdminSessionFromSelector(this.dataset.sessionId,this.dataset.sessionName)">ตั้งเป็นรอบที่ใช้งาน <span aria-hidden="true">→</span></button>';
@@ -1161,15 +1165,26 @@ var state = { token: localStorage.getItem(SESSION_KEY) || null, profile: null, r
   function refreshActiveSessionContext() {
     return api('getActiveExamSession').then(function (session) {
       state.activeSession = session;
+      var skewBase = session && session.serverNow ? (isNaN(Number(session.serverNow)) ? new Date(session.serverNow).getTime() : Number(session.serverNow)) : NaN;
+      if (!isNaN(skewBase)) SERVER_CLOCK_SKEW_MS = skewBase - Date.now();
+      scheduleExamPhaseFlip_(session);
       var label = session.name || session.sessionId || 'ยังไม่มีรอบสอบ';
       document.getElementById('active-session-label').textContent = label;
       document.getElementById('context-session-label').textContent = label;
       // แสดงกำหนดปิดของ "รอบที่กำลังเปิดอยู่" ไม่ใช่ของรอบที่ 1 เสมอไป
-      var isFileRound = String(session.phase || 'collect') === 'files';
+      var phase = sessionPhase_(session);
+      var isFileRound = phase === 'files';
       var shownDeadline = isFileRound ? session.filesCloseAt : session.closeAt;
-      document.getElementById('context-session-deadline').textContent =
-        shownDeadline ? (isFileRound ? 'ส่งไฟล์ข้อสอบถึง ' : 'เปิดรับข้อมูลถึง ') + fmtDateTimeIntl_(shownDeadline) :
-        (session.legacy ? 'กรุณาสร้างรอบกลางภาคหรือปลายภาค' : '');
+      var deadlineText;
+      if (phase === 'closed') deadlineText = ' · ปิดรับข้อมูลและข้อสอบแล้ว';
+      else if (shownDeadline && isFileRound) deadlineText = 'ช่วงส่งข้อสอบ — ส่งได้ถึง ' + fmtDateTimeIntl_(shownDeadline);
+      else if (shownDeadline && examAutoMode_(session)) {
+        deadlineText = 'เลือกวัน/เวลาสอบและส่งข้อสอบได้ถึง ' + fmtDateTimeIntl_(shownDeadline) +
+          (session.filesCloseAt ? ' · หลังจากนั้นส่งข้อสอบได้ถึง ' + fmtDateTimeIntl_(session.filesCloseAt) : '');
+      }
+      else if (shownDeadline) deadlineText = 'เปิดรับข้อมูลถึง ' + fmtDateTimeIntl_(shownDeadline);
+      else deadlineText = session.legacy ? 'กรุณาสร้างรอบกลางภาคหรือปลายภาค' : '';
+      document.getElementById('context-session-deadline').textContent = deadlineText;
       return session;
     }).catch(function () { state.activeSession = null; });
   }
@@ -2245,6 +2260,19 @@ function statusLabel(s) {
    * ปิดไว้ทั้งกลุ่มในหน้าของอาจารย์ (เทาและกดแก้ไขไม่ได้ แต่ยังกดดูสรุปได้)
    */
   function fileRoundPanelHtml(info) {
+    if (examAutoMode_()) {
+      var ph = sessionPhase_();
+      return '<p style="margin:0 0 10px">' + (ph === 'files'
+        ? '<span class="badge badge-approved">ขณะนี้อยู่ช่วงที่ 2 · ส่งข้อสอบอย่างเดียว</span>'
+        : ph === 'closed' ? '<span class="badge">ปิดรับแล้ว</span>'
+        : '<span class="muted">ขณะนี้ยังอยู่ช่วงที่ 1 — ระบบจะเข้าช่วงที่ 2 เองเมื่อถึง “ปิดรับเลือกวัน/เวลาสอบ”</span>') + '</p>' +
+        '<div class="stat-grid" style="margin-bottom:12px">' +
+        statCard('วิชาที่มีการสอบในตาราง', (info.courseCount || 0) + ' วิชา') +
+        statCard('ตอนที่ส่งข้อสอบได้ในช่วงที่ 2', (info.activeSections || 0) + ' ตอน') +
+        statCard('ตอนที่จะถูกปิดไว้ในช่วงที่ 2', (info.blockedSections || 0) + ' ตอน') +
+        '</div><p class="muted" style="margin:0">โหมดสลับช่วงอัตโนมัติเปิดอยู่ จึงไม่ต้องกดเปิด/ปิดช่วงที่ 2 เอง — ปรับวันที่ที่การ์ด “กำหนดปิดรับของแต่ละช่วง” ด้านบน ' +
+        '(ถ้าต้องการกดสลับเอง ให้ปิดโหมดอัตโนมัติที่การ์ดนั้นก่อน)</p>';
+    }
     var active = String(info.phase) === 'files';
     var status = active
       ? '<span class="badge badge-approved">กำลังเปิดรอบที่ 2</span>' +
@@ -2274,22 +2302,34 @@ function statusLabel(s) {
    */
   function sessionDeadlinePanelHtml(ctx) {
     ctx = ctx || {};
-    var phase = String(ctx.phase || 'collect');
+    var phase = sessionPhase_(ctx);
+    var auto = examAutoMode_(ctx);
     var now = Date.now();
-    return '<p class="muted" style="margin:0 0 12px">รอบที่กำลังเปิดอยู่จะถูกบังคับตามเวลานี้จริง ๆ — เลยกำหนดแล้วอาจารย์จะบันทึกไม่ได้ ' +
-      'เว้นว่างไว้ = ไม่กำหนดเวลาปิดสำหรับรอบนั้น</p>' +
+    var timeline = '';
+    if (auto && (ctx.closeAt || ctx.filesCloseAt)) {
+      timeline = '<div class="wizard-note" style="margin:0 0 12px"><strong>ไทม์ไลน์ของรอบนี้</strong><br>' +
+        (ctx.openAt ? 'เริ่ม ' + escapeHtml(fmtDateTimeIntl_(ctx.openAt)) + ' → ' : '') +
+        'ช่วงที่ 1 (เลือกวัน/เวลา + ส่งข้อสอบ) ถึง ' + escapeHtml(ctx.closeAt ? fmtDateTimeIntl_(ctx.closeAt) : '—') +
+        ' → ช่วงที่ 2 (ส่งข้อสอบอย่างเดียว) ถึง ' + escapeHtml(ctx.filesCloseAt ? fmtDateTimeIntl_(ctx.filesCloseAt) : '—') +
+        ' → ปิดรับ</div>';
+    }
+    return '<p class="muted" style="margin:0 0 12px">เวลาเหล่านี้ถูกบังคับใช้จริง — เลยกำหนดแล้วอาจารย์จะบันทึกไม่ได้ ' +
+      'ขยายเวลาได้ที่นี่โดยไม่ต้องแก้โค้ด เว้นว่างไว้ = ไม่กำหนดเวลาปิด</p>' +
+      '<p class="muted" style="margin:0 0 8px">เวลาที่กรอกคือเวลาประเทศไทย (UTC+7) ระบบแปลงเป็นเวลาสากล (UTC) ก่อนบันทึก</p>' +
+      '<label style="display:flex;gap:8px;align-items:center;margin:0 0 12px"><input type="checkbox" id="dl-auto"' + (auto ? ' checked' : '') + ' style="width:auto;min-height:0;margin:0"> ' +
+      'สลับช่วงอัตโนมัติตามวันที่ (หลังปิดรับเลือกวัน/เวลา ระบบเข้าช่วงส่งข้อสอบอย่างเดียวเอง)</label>' + timeline +
       '<div class="field-grid">' +
-      '<div><label for="dl-close">รอบที่ 1 · กรอกข้อมูลการสอบ</label>' +
+      '<div><label for="dl-close">ช่วงที่ 1 · เลือกวัน/เวลาสอบ + ส่งข้อสอบ (ปิดรับเลือกวัน/เวลา)</label>' +
       '<input type="datetime-local" id="dl-close" value="' + escapeHtml(datetimeLocalValue_(ctx.closeAt)) + '">' +
       deadlineStateHtml_(ctx.closeAt, phase === 'collect', now) + '</div>' +
-      '<div><label for="dl-files-close">รอบที่ 2 · ส่งไฟล์ข้อสอบ</label>' +
+      '<div><label for="dl-files-close">ช่วงที่ 2 · ส่งข้อสอบอย่างเดียว (ปิดรับข้อสอบ)</label>' +
       '<input type="datetime-local" id="dl-files-close" value="' + escapeHtml(datetimeLocalValue_(ctx.filesCloseAt)) + '">' +
       deadlineStateHtml_(ctx.filesCloseAt, phase === 'files', now) + '</div>' +
       '</div>' +
       '<div class="row" style="margin-top:12px">' +
-      '<button type="button" class="btn-primary" style="width:auto" onclick="doUpdateDeadlines()">บันทึกกำหนดปิดรับ</button>' +
-      '<button type="button" class="btn-secondary" style="width:auto" onclick="clearDeadlineField(\'dl-close\')">ล้างของรอบที่ 1</button>' +
-      '<button type="button" class="btn-secondary" style="width:auto" onclick="clearDeadlineField(\'dl-files-close\')">ล้างของรอบที่ 2</button>' +
+      '<button type="button" class="btn-primary" id="btn-update-deadlines" style="width:auto" onclick="doUpdateDeadlines()">บันทึกกำหนดปิดรับ</button>' +
+      '<button type="button" class="btn-secondary" style="width:auto" onclick="clearDeadlineField(\'dl-close\')">ล้างของช่วงที่ 1</button>' +
+      '<button type="button" class="btn-secondary" style="width:auto" onclick="clearDeadlineField(\'dl-files-close\')">ล้างของช่วงที่ 2</button>' +
       '</div><div id="deadline-msg"></div>';
   }
 
@@ -2297,7 +2337,7 @@ function statusLabel(s) {
     if (!value) return '<small class="muted">ไม่กำหนดเวลาปิด</small>';
     var d = new Date(value);
     if (isNaN(d.getTime())) return '<small class="muted">รูปแบบวันเวลาไม่ถูกต้อง</small>';
-    if (!isCurrent) return '<small class="muted">' + escapeHtml(fmtDateTimeIntl_(value)) + ' (ไม่ใช่รอบที่ใช้อยู่)</small>';
+    if (!isCurrent) return '<small class="muted">' + escapeHtml(fmtDateTimeIntl_(value)) + ' (ไม่ใช่ช่วงที่ใช้อยู่)</small>';
     return d.getTime() < now
       ? '<small style="color:#b3261e;font-weight:600">เลยกำหนดแล้ว — อาจารย์บันทึกไม่ได้จนกว่าจะขยายเวลา</small>'
       : '<small class="muted">กำลังบังคับใช้ ปิดรับ ' + escapeHtml(fmtDateTimeIntl_(value)) + '</small>';
@@ -2311,35 +2351,58 @@ function statusLabel(s) {
   function doUpdateDeadlines() {
     var close = document.getElementById('dl-close');
     var files = document.getElementById('dl-files-close');
-    var payload = { closeAt: close ? close.value : '', filesCloseAt: files ? files.value : '' };
+    var autoBox = document.getElementById('dl-auto');
+    var auto = !!(autoBox && autoBox.checked);
+    var payload = { closeAt: close ? close.value : '', filesCloseAt: files ? files.value : '', phaseMode: auto ? 'auto' : 'manual' };
+    var sendPayload = function () { return { closeAt: localInputToUtcIso_(payload.closeAt), filesCloseAt: localInputToUtcIso_(payload.filesCloseAt), phaseMode: payload.phaseMode }; };
+    if (auto) {
+      if (!payload.closeAt || !payload.filesCloseAt) { setMsg('deadline-msg', 'โหมดสลับช่วงอัตโนมัติต้องระบุทั้งวันปิดรับเลือกวัน/เวลา และวันปิดรับข้อสอบ'); return; }
+      if (new Date(payload.filesCloseAt).getTime() <= new Date(payload.closeAt).getTime()) { setMsg('deadline-msg', 'วันปิดรับข้อสอบต้องอยู่หลังวันปิดรับเลือกวัน/เวลา'); return; }
+    }
     var ctx = state.activeSession || {};
-    var current = String(ctx.phase || 'collect') === 'files' ? payload.filesCloseAt : payload.closeAt;
-    var warn = !current
-      ? 'รอบที่กำลังเปิดอยู่จะไม่มีกำหนดปิดรับ (อาจารย์แก้ไขได้ตลอด)\n\nยืนยันหรือไม่?'
-      : 'รอบที่กำลังเปิดอยู่จะปิดรับ ' + current.replace('T', ' ') + '\n\nยืนยันหรือไม่?';
+    var warn = auto
+      ? 'ช่วงที่ 1 (เลือกวัน/เวลา + ส่งข้อสอบ) ถึง ' + payload.closeAt.replace('T', ' ') + '\nช่วงที่ 2 (ส่งข้อสอบอย่างเดียว) ถึง ' + payload.filesCloseAt.replace('T', ' ') + '\n\nระบบจะสลับช่วงเองตามวันที่นี้ ยืนยันหรือไม่?'
+      : 'โหมดกดสลับเอง — ช่วงที่กำลังเปิดอยู่จะปิดรับ ' + ((String(ctx.phase || 'collect') === 'files' ? payload.filesCloseAt : payload.closeAt) || 'ไม่กำหนด').replace('T', ' ') + '\n\nยืนยันหรือไม่?';
     if (!window.confirm(warn)) return;
-    api('updateSessionDeadlines', payload).then(function (res) {
+    var saveBtn = document.getElementById('btn-update-deadlines');
+    if (saveBtn) { if (saveBtn.disabled) return; saveBtn.disabled = true; saveBtn.innerHTML = '<span class="spinner"></span>กำลังบันทึก...'; }   // กันกดซ้ำ
+    api('updateSessionDeadlines', sendPayload()).then(function (res) {
       setMsg('deadline-msg', res.message || 'บันทึกแล้ว', 'ok');
       refreshActiveSessionContext();
       invalidateCache();
       rerenderIfActive('sessions', renderSessions);
     }).catch(function (err) {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'บันทึกกำหนดปิดรับ'; }
       setMsg('deadline-msg', String(err && err.message ? err.message : err));
     });
   }
 
   /** ค่าเริ่มต้นของช่อง datetime-local จากค่า ISO ที่เซิร์ฟเวอร์ส่งมา */
   function datetimeLocalValue_(iso) {
-    if (!iso) return '';
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return '';
-    var pad = function (n) { return ('0' + n).slice(-2); };
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    // แสดงค่าที่เก็บไว้ (เวลาสากล) เป็นเวลานาฬิกาของ DISPLAY_TZ_ เสมอ ไม่ขึ้นกับเขตเวลาของเบราว์เซอร์
+    var p = bangkokParts_(iso);
+    if (!p || !p.hh) return '';
+    return p.y + '-' + p.m + '-' + p.d + 'T' + p.hh + ':' + p.mm;
+  }
+
+  /** "2026-12-11T23:59" (เวลานาฬิกาของ DISPLAY_TZ_) -> เวลาสากล ISO "2026-12-11T16:59:00.000Z" */
+  function localInputToUtcIso_(v) {
+    var m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    if (!m) return '';
+    var wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    var guess = wall;
+    for (var i = 0; i < 2; i++) {
+      var q = bangkokParts_(new Date(guess));
+      var shown = Date.UTC(+q.y, +q.m - 1, +q.d, +q.hh, +q.mm);
+      guess += wall - shown;
+    }
+    return new Date(guess).toISOString();
   }
 
   function doSetExamPhase(phase) {
     var input = document.getElementById('fr-close');
     var closeAt = input ? input.value : '';
+    var closeAtUtc = localInputToUtcIso_(closeAt);
     var opening = phase === 'files';
     var info = state.fileRound || {};
     if (opening && !closeAt) { setMsg('file-round-msg', 'กรุณาระบุวันเวลาปิดรับไฟล์ข้อสอบก่อน'); return; }
@@ -2348,7 +2411,7 @@ function statusLabel(s) {
         'อีก ' + (info.blockedSections || 0) + ' ตอนจะถูกปิดไว้ และวันเวลาสอบจะเปลี่ยนไม่ได้ทุกตอน\n\nยืนยันหรือไม่?'
       : 'ปิดรอบที่ 2 และกลับไปให้แก้ไขได้ทุกวิชาตามปกติ ยืนยันหรือไม่?';
     if (!window.confirm(message)) return;
-    api('setExamPhase', phase, closeAt).then(function (res) {
+    api('setExamPhase', phase, closeAtUtc).then(function (res) {
       state.sessionMessage = res.message || 'อัปเดตรอบเรียบร้อย';
       refreshActiveSessionContext();
       invalidateCache();
@@ -2369,11 +2432,14 @@ function statusLabel(s) {
       var termOptions = terms.map(function (term) {
         return '<option value="' + escapeHtml(term.sessionId) + '"' + (String(term.sessionId) === String(preferredTerm) ? ' selected' : '') + '>' + escapeHtml(term.sessionId + ' · ' + (term.name || '')) + '</option>';
       }).join('');
-      var form = '<div class="field-grid"><div><label>ภาคการศึกษาหลัก</label><select id="es-term" onchange="updateSessionSyncStatus()">' + termOptions + '</select></div>' +
-        '<div><label>ประเภทรอบสอบ</label><select id="es-type"><option value="MID">กลางภาค</option><option value="FINAL">ปลายภาค</option></select></div>' +
-        '<div><label>ชื่อรอบสอบ</label><input type="text" id="es-name" placeholder="เว้นว่างเพื่อสร้างชื่ออัตโนมัติ"></div>' +
-        '<div><label>เปิดรับข้อมูล</label><input type="datetime-local" id="es-open"></div>' +
-        '<div><label>ปิดรับข้อมูล</label><input type="datetime-local" id="es-close"></div></div>' +
+      var form = '<div class="field-grid"><div><label for="es-term">ภาคการศึกษาหลัก</label><select id="es-term" onchange="updateSessionSyncStatus()">' + termOptions + '</select></div>' +
+        '<div><label for="es-type">ประเภทรอบสอบ</label><select id="es-type"><option value="MID">กลางภาค</option><option value="FINAL">ปลายภาค</option></select></div>' +
+        '<div><label for="es-name">ชื่อรอบสอบ</label><input type="text" id="es-name" placeholder="เว้นว่างเพื่อสร้างชื่ออัตโนมัติ"></div>' +
+        '<div><label for="es-open">เริ่มเปิดรับ</label><input type="datetime-local" id="es-open"></div>' +
+        '<div><label for="es-close">ช่วงที่ 1 · ปิดรับเลือกวัน/เวลาสอบ</label><input type="datetime-local" id="es-close"></div>' +
+        '<div><label for="es-files-close">ช่วงที่ 2 · ปิดรับข้อสอบ</label><input type="datetime-local" id="es-files-close"></div></div>' +
+        '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="es-auto" checked style="width:auto;min-height:0;margin:0"> สลับช่วงอัตโนมัติตามวันที่ (ช่วงที่ 1 ทำได้ทั้งเลือกวัน/เวลาและส่งข้อสอบ ช่วงที่ 2 ส่งข้อสอบอย่างเดียว)</label>' +
+        '<p class="muted" style="margin:8px 0 0">เวลาที่กรอกคือเวลาประเทศไทย (UTC+7) ระบบแปลงเป็นเวลาสากล (UTC) ก่อนบันทึก</p>' +
         '<div class="wizard-note" id="es-sync-status">กำลังตรวจสถานะข้อมูล...</div>' +
         '<div class="row" style="margin-top:14px">' +
         '<button class="btn-secondary" id="btn-session-sync" style="width:auto" onclick="syncSelectedTerm()">ซิงก์ข้อมูลภาคนี้</button>' +
@@ -2413,14 +2479,14 @@ function statusLabel(s) {
         '<div class="stat-grid">' +
         '<div class="stat-card"><div class="stat-label">1 · ข้อมูลวิชาและผู้สอน</div><div class="stat-value" style="font-size:1.05rem">กดซิงก์ข้อมูล</div><small>เลือกภาค แล้วดึงจาก e‑Overloadpay ซึ่งใช้รายชื่อบุคลากรเป็นข้อมูลหลัก</small></div>' +
         '<div class="stat-card"><div class="stat-label">2 · รายชื่อนักศึกษา</div><div class="stat-value" style="font-size:1.05rem">นำเข้า CSV</div><small>นำเข้า regist_student_faculty.csv ของภาคเดียวกันเมื่อมีไฟล์ใหม่</small></div>' +
-        '<div class="stat-card"><div class="stat-label">3 · รอบสอบ</div><div class="stat-value" style="font-size:1.05rem">สร้างและเปิดใช้</div><small>เลือกกลางภาคหรือปลายภาค พร้อมวันเปิด–ปิดรับข้อมูล</small></div>' +
+        '<div class="stat-card"><div class="stat-label">3 · รอบสอบ</div><div class="stat-value" style="font-size:1.05rem">สร้างและเปิดใช้</div><small>เลือกกลางภาคหรือปลายภาค พร้อมวันเริ่ม ปิดรับเลือกวัน/เวลา และปิดรับข้อสอบ</small></div>' +
         '<div class="stat-card"><div class="stat-label">4 · ตรวจเจ้าของงาน</div><div class="stat-value" style="font-size:1.05rem">ดูรายวิชา</div><small>ตรวจผู้สอน ผู้รับผิดชอบ และรายการที่รอยืนยัน</small></div>' +
         '</div><div class="row" style="margin-top:14px"><button type="button" class="btn-secondary" onclick="setActiveTab(\'collection\')">ไปหน้ารายวิชาและผู้รับผิดชอบ</button></div></section>';
       document.getElementById('main').innerHTML =
         pageIntroHtml('ตั้งค่าภาคการศึกษาและรอบสอบ', 'ภาคการศึกษาและรอบสอบ', 'ทำตาม 4 ขั้นตอนด้านล่าง ระบบจะกำหนดอาจารย์ที่สอนคนเดียวให้อัตโนมัติ และให้เซคที่มีหลายคนรอยืนยันตนเอง') + workflow +
         cardWrap('สร้างรอบสอบใหม่', form) + cardWrap('รายชื่อนักศึกษาประจำภาคการศึกษา', studentImport) +
-        cardWrap('กำหนดปิดรับของแต่ละรอบ', sessionDeadlinePanelHtml(state.activeSession || {})) +
-        cardWrap('รอบที่ 2 · ให้ส่งไฟล์ข้อสอบ', fileRoundPanelHtml(fileRound)) +
+        cardWrap('กำหนดปิดรับของแต่ละช่วง', sessionDeadlinePanelHtml(state.activeSession || {})) +
+        cardWrap('ช่วงที่ 2 · ส่งข้อสอบอย่างเดียว', fileRoundPanelHtml(fileRound)) +
         cardWrap('นำเข้าวันสอบจาก opencourse', examScheduleImport) + cardWrap('ตั้งค่าตารางสอบกลางจากตารางปกติสำนักทะเบียน (PDF)', regularExamPdfImport) + cardWrap('รอบสอบทั้งหมด', table);
       if (state.sessionMessage) setMsg('session-msg', state.sessionMessage, 'ok');
       if (state.studentImportMessage) setMsg('student-import-msg', state.studentImportMessage, 'ok');
@@ -2661,11 +2727,18 @@ function statusLabel(s) {
       name: document.getElementById('es-name').value,
       openAt: document.getElementById('es-open').value,
       closeAt: document.getElementById('es-close').value,
+      filesCloseAt: document.getElementById('es-files-close').value,
+      phaseMode: document.getElementById('es-auto').checked ? 'auto' : 'manual',
       activate: true
     };
+    if (payload.phaseMode === 'auto') {
+      if (!payload.closeAt || !payload.filesCloseAt) { setMsg('session-msg', 'โหมดสลับช่วงอัตโนมัติต้องระบุทั้งวันปิดรับเลือกวัน/เวลา และวันปิดรับข้อสอบ'); return; }
+      if (new Date(payload.filesCloseAt).getTime() <= new Date(payload.closeAt).getTime()) { setMsg('session-msg', 'วันปิดรับข้อสอบต้องอยู่หลังวันปิดรับเลือกวัน/เวลา'); return; }
+    }
     var button = document.getElementById('btn-create-session');
     if (button) { button.disabled = true; button.innerHTML = '<span class="spinner"></span>กำลังสร้างรอบ...'; }
-    api('createExamSession', payload).then(function (r) {
+    var sendCreate = Object.assign({}, payload, { openAt: localInputToUtcIso_(payload.openAt), closeAt: localInputToUtcIso_(payload.closeAt), filesCloseAt: localInputToUtcIso_(payload.filesCloseAt) });
+    api('createExamSession', sendCreate).then(function (r) {
       refreshActiveSessionContext();
       state.sessionMessage = 'สร้างและเปิดใช้งาน ' + r.sessionId + ' แล้ว';
       rerenderIfActive('sessions', renderSessions);
@@ -3249,6 +3322,12 @@ var L = {
   roundTwoBannerTitle:{ th:'รอบที่ 2 · ส่งไฟล์ข้อสอบ', en:'Round 2 · submit the exam file' },
   roundTwoBannerBody: { th:'รอบนี้เปิดให้เฉพาะวิชาที่มีอย่างน้อยหนึ่งตอนสอบในตาราง กด "แก้ไข/ยืนยัน" แล้วระบบจะพาไปที่ขั้นส่งไฟล์ข้อสอบทันที วันและเวลาสอบถูกล็อกตามตารางสำนักทะเบียนแล้ว เปลี่ยนไม่ได้', en:'This round is open only to courses with at least one scheduled-exam section. "Edit/Confirm" takes you straight to the exam-file step. The exam date and time are locked to the registrar timetable.' },
   roundTwoDeadline:   { th:'ส่งไฟล์ข้อสอบถึง {time}', en:'Exam files due {time}' },
+  phaseOneBannerTitle:{ th:'ช่วงที่ 1 · เลือกวัน/เวลาสอบ และส่งข้อสอบ', en:'Period 1 · choose the exam date/time and submit the exam' },
+  phaseOneBannerBody: { th:'ช่วงนี้ทำได้ทั้งสองอย่าง: เลือกวันและเวลาสอบ และส่งไฟล์ข้อสอบ หลังจบช่วงนี้ระบบจะล็อกวัน/เวลาสอบ และรับเฉพาะไฟล์ข้อสอบ', en:'You can do both now: pick the exam date and time, and submit the exam file. When this period ends the date and time are locked and only exam files are accepted.' },
+  phaseOneDeadline:   { th:'เลือกวัน/เวลาสอบได้ถึง {time}', en:'Choose the exam date/time by {time}' },
+  phaseOneFilesLine:  { th:'ส่งไฟล์ข้อสอบได้ถึง {time}', en:'Exam files due {time}' },
+  roundClosedTitle:   { th:'ปิดรับข้อมูลและข้อสอบแล้ว', en:'Submissions are closed' },
+  roundClosedBody:    { th:'หมดเวลาส่งข้อสอบของรอบนี้แล้ว หากต้องการส่งเพิ่มกรุณาติดต่อเจ้าหน้าที่หลักสูตร', en:'The deadline for this round has passed. Please contact the programme office if you still need to submit.' },
   roundTwoLockedRow:  { th:'ไม่อยู่ในรอบนี้', en:'Not in this round' },
   roundTwoLockedHint: { th:'วิชานี้ไม่มีตอนใดสอบในตาราง จึงไม่ต้องส่งไฟล์ข้อสอบในรอบนี้ ข้อมูลที่เคยกรอกไว้ยังอยู่ กดดูสรุปได้', en:'No section of this course sits a scheduled exam, so no exam file is needed this round. What you filled in earlier is unchanged — you can still view the summary.' },
   roundTwoLockedGroup:{ th:'วิชาที่ไม่ต้องส่งไฟล์ในรอบนี้', en:'Courses with nothing to submit this round' },
@@ -3330,6 +3409,18 @@ var L = {
   summaryFilesSelfBring:{ th:'อาจารย์จะนำข้อสอบมาเอง', en:'Instructor will bring the exam themselves' },
   summaryFilesLater:   { th:'จะส่งไฟล์ข้อสอบภายหลัง', en:'Will send the exam file later' },
   viewSummaryLink:     { th:'ดูรายละเอียดแบบสรุป', en:'View summary details' },
+  studentListLink:    { th:'รายชื่อนักศึกษา', en:'Student list' },
+  studentListTitle:   { th:'รายชื่อนักศึกษา', en:'Student list' },
+  studentListLoading: { th:'กำลังโหลดรายชื่อ...', en:'Loading the list...' },
+  studentListEmpty:   { th:'ตอนนี้ยังไม่มีรายชื่อนักศึกษา (อาจยังไม่ได้ซิงก์ข้อมูลภาค หรือตอนนี้ไม่มีผู้ลงทะเบียน)', en:'No students are listed for this section yet (the term may not have been synced, or nobody is enrolled).' },
+  studentListCount:   { th:'ทั้งหมด {n} คน', en:'{n} students' },
+  studentListFiltered:{ th:'แสดง {shown} จาก {n} คน', en:'Showing {shown} of {n}' },
+  studentListSearch:  { th:'ค้นหาด้วยรหัสหรือชื่อ', en:'Search by ID or name' },
+  studentListPrivacy: { th:'ข้อมูลส่วนบุคคลของนักศึกษา ใช้เพื่อการสอบของตอนนี้เท่านั้น ห้ามเผยแพร่ต่อ', en:'Students\' personal data — use only for this section\'s exam. Do not share.' },
+  studentListNoMatch: { th:'ไม่พบรายชื่อที่ค้นหา', en:'No matching students.' },
+  thStudentId:        { th:'รหัสนักศึกษา', en:'Student ID' },
+  thStudentName:      { th:'ชื่อ–สกุล', en:'Name' },
+  thStudentMajor:     { th:'สาขา / คณะ', en:'Major / Faculty' },
   viewSummaryModalTitle:{ th:'รายละเอียดการสอบ (สรุป)', en:'Exam Details (Summary)' },
   toastUploadOkTemplate:{ th:'อัปโหลด "{name}" สำเร็จ', en:'Uploaded "{name}" successfully.' },
   toastBadExtTemplate: { th:'ไฟล์ "{name}" ไม่ใช่นามสกุล Word/PDF', en:'"{name}" is not a Word/PDF file.' },
@@ -3630,6 +3721,7 @@ function ensureHelpFab() {
  * MutationObserver keeps later renders translated on its own.
  */
 function syncLangButton_() {
+  document.documentElement.lang = state_lang === 'en' ? 'en' : 'th';          // WCAG 3.1.1: ให้ screen reader เลือกเสียงภาษาถูก
   var btn = document.querySelector('.language-button');
   if (!btn) return;
   btn.textContent = state_lang === 'en' ? 'EN' : 'TH';
@@ -3748,7 +3840,7 @@ function normalizeSectionForClient_(s) {
  */
 function homeSlotCells_(s) {
   var fmt = s._wizardFormat || '';
-  var muted = 'color:#8a91a6';
+  var muted = 'color:var(--locked-text)';
   if (fmt && fmt !== 'central') {
     var label = fmt === 'online' ? tr('optOnlineLabel') : fmt === 'no_exam' ? tr('optNoExamLabel')
       : fmt === 'unscheduled' ? tr('optUnscheduledLabel')
@@ -3766,10 +3858,55 @@ function homeSlotCells_(s) {
   return { date: '—', time: '—' };
 }
 
-function examPhase_() {
-  return (state.activeSession && state.activeSession.phase) === 'files' ? 'files' : 'collect';
+/* ---------------------------------------------------------------------------
+ * ช่วงของรอบสอบ (phase)
+ *   collect = ช่วงที่ 1  เลือกวัน/เวลาสอบ และส่งข้อสอบ ได้ทั้งสองอย่าง   (ถึง closeAt)
+ *   files   = ช่วงที่ 2  ส่งข้อสอบอย่างเดียว วัน/เวลาสอบถูกล็อก          (ถึง filesCloseAt)
+ *   closed  = ปิดรับทั้งหมด                                              (หลัง filesCloseAt)
+ * phaseMode 'auto'  : คำนวณช่วงจากวันที่ที่ตั้งไว้ในหน้าตั้งค่า (ไม่ hard code วันที่)
+ * phaseMode 'manual': แอดมินกดเปิด/ปิดรอบที่ 2 เอง (พฤติกรรมเดิม ใช้กับรอบเก่า)
+ * เซิร์ฟเวอร์เป็นผู้ตัดสินจริง ฝั่งนี้คำนวณซ้ำเพื่อให้หน้าจอเปลี่ยนช่วงทันทีที่ถึงเวลา
+ * ------------------------------------------------------------------------- */
+var SERVER_CLOCK_SKEW_MS = 0;
+function serverNowMs_() { return Date.now() + SERVER_CLOCK_SKEW_MS; }
+function examAutoMode_(s) {
+  s = s || state.activeSession;
+  return !!s && String(s.phaseMode || 'manual') === 'auto';
 }
+function sessionPhase_(s) {
+  s = s || state.activeSession;
+  if (!s) return 'collect';
+  if (!examAutoMode_(s)) return String(s.phase || 'collect') === 'files' ? 'files' : 'collect';
+  var now = serverNowMs_();
+  var c = s.closeAt ? new Date(s.closeAt).getTime() : NaN;
+  var f = s.filesCloseAt ? new Date(s.filesCloseAt).getTime() : NaN;
+  if (!isNaN(c) && now > c) return (!isNaN(f) && now > f) ? 'closed' : 'files';
+  if (isNaN(c) && !isNaN(f) && now > f) return 'closed';
+  return 'collect';
+}
+function examPhase_() { return sessionPhase_() === 'collect' ? 'collect' : 'files'; }
 function isFileRound_() { return examPhase_() === 'files'; }
+function isRoundClosed_() { return sessionPhase_() === 'closed'; }
+
+var examPhaseTimer_ = null;
+/** ตั้งเวลาให้หน้าจอรู้ตัวเมื่อถึงรอยต่อของช่วง (closeAt / filesCloseAt) */
+function scheduleExamPhaseFlip_(s) {
+  if (examPhaseTimer_) { clearTimeout(examPhaseTimer_); examPhaseTimer_ = null; }
+  if (!examAutoMode_(s)) return;
+  var now = serverNowMs_(), next = Infinity;
+  [s.closeAt, s.filesCloseAt].forEach(function (v) {
+    var t = v ? new Date(v).getTime() : NaN;
+    if (!isNaN(t) && t >= now && t < next) next = t;
+  });
+  if (next === Infinity) return;
+  examPhaseTimer_ = setTimeout(function () {
+    examPhaseTimer_ = null;
+    refreshActiveSessionContext().then(function () {
+      invalidateCache();
+      showToast2(state_lang === 'en' ? 'The submission period has changed — reload the page to see the new rules.' : 'ช่วงรับข้อมูลเปลี่ยนแล้ว กรุณาโหลดหน้าใหม่เพื่อใช้สิทธิ์ตามช่วงล่าสุด', 'ok');
+    });
+  }, Math.min(next - now + 1500, 2147000000));
+}
 
 function renderHomeSections_(sections) {
   var main = document.getElementById('main') || document.querySelector('main');
@@ -3807,7 +3944,17 @@ function renderHomeSections_(sections) {
       '</div>'
     ));
 
-    if (isFileRound_()) {
+    if (isRoundClosed_()) {
+      wrap.appendChild(el('<div role="note" style="margin:0 0 16px;padding:13px 15px;border:1px solid var(--danger-border);border-radius:14px;background:var(--danger-bg);color:var(--danger-text);font-size:.88rem">' +
+        '<strong style="display:block;margin-bottom:3px">' + tr('roundClosedTitle') + '</strong>' + tr('roundClosedBody') + '</div>'));
+    } else if (!isFileRound_() && examAutoMode_()) {
+      var p1 = state.activeSession || {};
+      var p1Lines = (p1.closeAt ? '<div style="margin-top:6px;font-weight:700">' + esc(trf('phaseOneDeadline', { time: fmtDateTimeIntl_(p1.closeAt) })) + '</div>' : '') +
+        (p1.filesCloseAt ? '<div style="font-weight:700">' + esc(trf('phaseOneFilesLine', { time: fmtDateTimeIntl_(p1.filesCloseAt) })) + '</div>' : '');
+      wrap.appendChild(el('<div role="note" style="margin:0 0 16px;padding:13px 15px;border:1px solid var(--ok-border);border-radius:14px;background:var(--ok-bg);color:var(--ok-text);font-size:.88rem">' +
+        '<strong style="display:block;margin-bottom:3px">' + tr('phaseOneBannerTitle') + '</strong>' + tr('phaseOneBannerBody') + p1Lines + '</div>'));
+    }
+    if (isFileRound_() && !isRoundClosed_()) {
       var deadline = (state.activeSession && state.activeSession.filesCloseAt)
         ? '<div style="margin-top:6px;font-weight:700">' + esc(trf('roundTwoDeadline', { time: fmtDateTimeIntl_(state.activeSession.filesCloseAt) })) + '</div>' : '';
       wrap.appendChild(el('<div role="note" style="margin:0 0 16px;padding:13px 15px;border:1px solid #d6e0f3;border-radius:14px;background:#f4f7fc;color:#1e2f56;font-size:.88rem">' +
@@ -3832,15 +3979,15 @@ function renderHomeSections_(sections) {
       var locked = isFileRound_() && !s._phaseEditable;
       if (locked && !lockedHeaderDone) {
         lockedHeaderDone = true;
-        var sep = el('<tr><td colspan="8" style="padding:14px 8px 6px;border-bottom:1px solid #e2e6ef;color:#8a91a6;font-size:.76rem;font-weight:700">' + tr('roundTwoLockedGroup') + '</td></tr>');
+        var sep = el('<tr><td colspan="8" style="padding:14px 8px 6px;border-bottom:1px solid #e2e6ef;color:var(--locked-text);font-size:.76rem;font-weight:700">' + tr('roundTwoLockedGroup') + '</td></tr>');
         tbody.appendChild(sep);
       }
-      var tr_ = el('<tr' + (locked ? ' style="opacity:.45"' : '') + '></tr>');
+      var tr_ = el('<tr' + (locked ? ' style="background:var(--locked-bg);color:var(--locked-text)"' : '') + '></tr>');   // เดิมลด opacity ทั้งแถวทำให้ตัวอักษรตัดกันไม่ถึง 4.5:1
       // วัน/เวลาในตารางต้องสะท้อนคำตอบของอาจารย์ -- เดิมแสดงวันสอบทางการเสมอ แม้อาจารย์
       // เลือกสอบนอกตาราง/ออนไลน์/ไม่มีสอบแล้ว กดส่งไปก็เห็นวันเดิม จึงเข้าใจว่าระบบไม่บันทึก
       var slot = homeSlotCells_(s);
       tr_.innerHTML =
-        '<td class="center" style="text-align:center"><span class="check-dot ' + (s.completed?'done':'pending') + '" style="display:inline-grid;width:24px;height:24px;place-items:center;border-radius:99px;' + (s.completed?'background:#e9f4ee;color:#3d7b62':'background:#f1f2f6;color:#9aa0b4') + '">' +
+        '<td class="center" style="text-align:center"><span class="check-dot ' + (s.completed?'done':'pending') + '" style="display:inline-grid;width:24px;height:24px;place-items:center;border-radius:99px;' + (s.completed?'background:#e9f4ee;color:#3d7b62':'background:#f1f2f6;color:#5f667a') + '">' +
           (s.completed
             ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M20 6 9 17l-5-5"/></svg>'
             : '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M6 6l12 12M18 6 6 18"/></svg>') +
@@ -3939,7 +4086,7 @@ function renderHomeSections_(sections) {
       if (locked) {
         // ปุ่มแก้ไขถูกปิด แต่ยังกดดูสรุปของสิ่งที่เคยกรอกไว้ได้
         var lockedWrap = el('<div style="display:flex;flex-direction:column;gap:3px"></div>');
-        lockedWrap.appendChild(el('<span title="' + esc(tr('roundTwoLockedHint')) + '" style="color:#8a91a6;font-size:.78rem;font-weight:600">' + tr('roundTwoLockedRow') + '</span>'));
+        lockedWrap.appendChild(el('<span title="' + esc(tr('roundTwoLockedHint')) + '" style="color:var(--locked-text);font-size:.78rem;font-weight:600">' + tr('roundTwoLockedRow') + '</span>'));
         var lockedView = el('<button type="button" class="btn-ghost" style="font-size:.76rem;padding:0;border:0;background:none;color:#28406f;text-decoration:underline;cursor:pointer;text-align:left">' + tr('viewSummaryLink') + '</button>');
         lockedView.addEventListener('click', function(){ openViewSummaryModal(s); });
         lockedWrap.appendChild(lockedView);
@@ -3956,6 +4103,12 @@ function renderHomeSections_(sections) {
         actionCell.appendChild(btn);
       }
       
+      var slWrap = el('<div style="margin-top:5px"></div>');
+      var slBtn = el('<button type="button" class="btn-ghost student-list-btn" style="font-size:.76rem;padding:0;border:0;background:none;color:#28406f;text-decoration:underline;cursor:pointer;text-align:left">' + tr('studentListLink') + '</button>');
+      slBtn.addEventListener('click', function(){ openStudentListModal(s); });
+      slWrap.appendChild(slBtn);
+      actionCell.appendChild(slWrap);
+
       tbody.appendChild(tr_);
     });
     
@@ -4036,6 +4189,52 @@ function openViewSummaryModal(s){
   overlay.querySelector('#vs-close').addEventListener('click', function(){ overlay.remove(); w_state = prevWizard; });
   document.body.appendChild(overlay);
   makeDialogAccessible_(overlay, { label: tr('viewSummaryModalTitle') });
+}
+
+/** รายชื่อนักศึกษาต่อตอน — ข้อมูลส่วนบุคคล: ดึงเมื่อเปิดดูเท่านั้น ไม่เก็บลง state/localStorage และไม่มีปุ่มคัดลอก/ส่งออก */
+function openStudentListModal(s) {
+  var overlay = el('<div class="overlay" style="position:fixed;inset:0;z-index:90;background:rgba(26,33,54,.42);display:grid;place-items:center;padding:16px"><div class="modal modal-wide" style="width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;border:1px solid #d9deea;border-radius:18px;background:#fff;padding:20px;box-shadow:0 30px 80px rgba(26,33,54,.25)">' +
+    '<h3 style="margin:0 0 4px;font-size:1.02rem">' + tr('studentListTitle') + '</h3>' +
+    '<p style="margin:0 0 10px;color:var(--muted);font-size:.85rem">' + esc(s.courseCode) + ' · ' + esc(s.courseTitle) + ' · ' + (state_lang === 'en' ? 'Sec ' : 'ตอน ') + esc(s.sec) + '</p>' +
+    '<div id="sl-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
+      '<input id="sl-search" type="search" placeholder="' + esc(tr('studentListSearch')) + '" aria-label="' + esc(tr('studentListSearch')) + '" style="flex:1;min-width:180px;max-width:320px;min-height:38px;margin:0" disabled>' +
+      '<span id="sl-count" role="status" style="color:var(--muted);font-size:.82rem"></span></div>' +
+    '<div id="sl-body" role="region" aria-label="' + esc(tr('studentListTitle')) + '" tabindex="0" style="flex:1;min-height:80px;overflow:auto;border:1px solid #e2e6ef;border-radius:12px"><p style="margin:16px;color:var(--muted)">' + tr('studentListLoading') + '</p></div>' +
+    '<p role="note" style="margin:10px 0 0;color:var(--warn-text);font-size:.78rem">' + tr('studentListPrivacy') + '</p>' +
+    '<div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="btn-primary" id="sl-close" style="padding:10px 16px;border-radius:11px;width:auto">' + (state_lang === 'en' ? 'Close' : 'ปิด') + '</button></div>' +
+  '</div></div>');
+  var rows = [];
+  function close() { rows = []; overlay.remove(); }
+  overlay.querySelector('#sl-close').addEventListener('click', close);
+  document.body.appendChild(overlay);
+  makeDialogAccessible_(overlay, { label: tr('studentListTitle') });
+
+  var body = overlay.querySelector('#sl-body'), count = overlay.querySelector('#sl-count'), search = overlay.querySelector('#sl-search');
+  function paint() {
+    var q = String(search.value || '').trim().toLowerCase();
+    var shown = q ? rows.filter(function (r) { return (r.studentId + ' ' + r.name).toLowerCase().indexOf(q) !== -1; }) : rows;
+    count.textContent = q ? trf('studentListFiltered', { shown: shown.length, n: rows.length }) : trf('studentListCount', { n: rows.length });
+    if (!shown.length) { body.innerHTML = '<p style="margin:16px;color:var(--muted)">' + tr('studentListNoMatch') + '</p>'; return; }
+    var th = 'padding:9px 10px;text-align:left;border-bottom:1px solid #e2e6ef;color:var(--muted);font-size:.74rem;font-weight:700;background:#fbfaff;position:sticky;top:0';
+    var td = 'padding:8px 10px;border-bottom:1px solid #eef0f6;font-size:.86rem';
+    body.innerHTML = '<table class="data-table" aria-label="' + esc(tr('studentListTitle')) + '" style="width:100%;border-collapse:collapse"><thead><tr>' +
+      '<th scope="col" style="' + th + ';width:48px">#</th><th scope="col" style="' + th + ';width:130px">' + tr('thStudentId') + '</th><th scope="col" style="' + th + '">' + tr('thStudentName') + '</th><th scope="col" style="' + th + '">' + tr('thStudentMajor') + '</th></tr></thead><tbody>' +
+      shown.map(function (r, i) {
+        return '<tr><td style="' + td + '">' + (i + 1) + '</td><td style="' + td + '">' + esc(r.studentId) + '</td><td style="' + td + '">' + esc(r.name) + '</td>' +
+          '<td style="' + td + ';color:var(--muted)">' + esc([r.major, r.facName].filter(Boolean).join(' · ')) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  api('getSectionStudents', s.sectionKey).then(function (list) {
+    if (!document.body.contains(overlay)) return;      // ปิดหน้าต่างไปแล้ว ไม่เก็บข้อมูลต่อ
+    rows = (list || []).slice().sort(function (a, b) { return String(a.studentId).localeCompare(String(b.studentId)); });
+    if (!rows.length) { body.innerHTML = '<p style="margin:16px;color:var(--muted)">' + tr('studentListEmpty') + '</p>'; count.textContent = trf('studentListCount', { n: 0 }); return; }
+    search.disabled = false;
+    search.addEventListener('input', paint);
+    paint();
+  }).catch(function (err) {
+    if (!document.body.contains(overlay)) return;
+    body.innerHTML = '<p role="alert" style="margin:16px;color:var(--danger-text)">' + esc(String(err && err.message ? err.message : err)) + '</p>';
+  });
 }
 
 /* ===================================================================
