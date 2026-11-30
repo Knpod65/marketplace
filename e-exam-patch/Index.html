@@ -3403,6 +3403,18 @@ var L = {
   summaryFilesSelfBring:{ th:'อาจารย์จะนำข้อสอบมาเอง', en:'Instructor will bring the exam themselves' },
   summaryFilesLater:   { th:'จะส่งไฟล์ข้อสอบภายหลัง', en:'Will send the exam file later' },
   viewSummaryLink:     { th:'ดูรายละเอียดแบบสรุป', en:'View summary details' },
+  studentListLink:    { th:'รายชื่อนักศึกษา', en:'Student list' },
+  studentListTitle:   { th:'รายชื่อนักศึกษา', en:'Student list' },
+  studentListLoading: { th:'กำลังโหลดรายชื่อ...', en:'Loading the list...' },
+  studentListEmpty:   { th:'ตอนนี้ยังไม่มีรายชื่อนักศึกษา (อาจยังไม่ได้ซิงก์ข้อมูลภาค หรือตอนนี้ไม่มีผู้ลงทะเบียน)', en:'No students are listed for this section yet (the term may not have been synced, or nobody is enrolled).' },
+  studentListCount:   { th:'ทั้งหมด {n} คน', en:'{n} students' },
+  studentListFiltered:{ th:'แสดง {shown} จาก {n} คน', en:'Showing {shown} of {n}' },
+  studentListSearch:  { th:'ค้นหาด้วยรหัสหรือชื่อ', en:'Search by ID or name' },
+  studentListPrivacy: { th:'ข้อมูลส่วนบุคคลของนักศึกษา ใช้เพื่อการสอบของตอนนี้เท่านั้น ห้ามเผยแพร่ต่อ', en:'Students\' personal data — use only for this section\'s exam. Do not share.' },
+  studentListNoMatch: { th:'ไม่พบรายชื่อที่ค้นหา', en:'No matching students.' },
+  thStudentId:        { th:'รหัสนักศึกษา', en:'Student ID' },
+  thStudentName:      { th:'ชื่อ–สกุล', en:'Name' },
+  thStudentMajor:     { th:'สาขา / คณะ', en:'Major / Faculty' },
   viewSummaryModalTitle:{ th:'รายละเอียดการสอบ (สรุป)', en:'Exam Details (Summary)' },
   toastUploadOkTemplate:{ th:'อัปโหลด "{name}" สำเร็จ', en:'Uploaded "{name}" successfully.' },
   toastBadExtTemplate: { th:'ไฟล์ "{name}" ไม่ใช่นามสกุล Word/PDF', en:'"{name}" is not a Word/PDF file.' },
@@ -4084,6 +4096,12 @@ function renderHomeSections_(sections) {
         actionCell.appendChild(btn);
       }
       
+      var slWrap = el('<div style="margin-top:5px"></div>');
+      var slBtn = el('<button type="button" class="btn-ghost student-list-btn" style="font-size:.76rem;padding:0;border:0;background:none;color:#28406f;text-decoration:underline;cursor:pointer;text-align:left">' + tr('studentListLink') + '</button>');
+      slBtn.addEventListener('click', function(){ openStudentListModal(s); });
+      slWrap.appendChild(slBtn);
+      actionCell.appendChild(slWrap);
+
       tbody.appendChild(tr_);
     });
     
@@ -4164,6 +4182,52 @@ function openViewSummaryModal(s){
   overlay.querySelector('#vs-close').addEventListener('click', function(){ overlay.remove(); w_state = prevWizard; });
   document.body.appendChild(overlay);
   makeDialogAccessible_(overlay, { label: tr('viewSummaryModalTitle') });
+}
+
+/** รายชื่อนักศึกษาต่อตอน — ข้อมูลส่วนบุคคล: ดึงเมื่อเปิดดูเท่านั้น ไม่เก็บลง state/localStorage และไม่มีปุ่มคัดลอก/ส่งออก */
+function openStudentListModal(s) {
+  var overlay = el('<div class="overlay" style="position:fixed;inset:0;z-index:90;background:rgba(26,33,54,.42);display:grid;place-items:center;padding:16px"><div class="modal modal-wide" style="width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;border:1px solid #d9deea;border-radius:18px;background:#fff;padding:20px;box-shadow:0 30px 80px rgba(26,33,54,.25)">' +
+    '<h3 style="margin:0 0 4px;font-size:1.02rem">' + tr('studentListTitle') + '</h3>' +
+    '<p style="margin:0 0 10px;color:#666f85;font-size:.85rem">' + esc(s.courseCode) + ' · ' + esc(s.courseTitle) + ' · ' + (state_lang === 'en' ? 'Sec ' : 'ตอน ') + esc(s.sec) + '</p>' +
+    '<div id="sl-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
+      '<input id="sl-search" type="search" placeholder="' + esc(tr('studentListSearch')) + '" aria-label="' + esc(tr('studentListSearch')) + '" style="flex:1;min-width:180px;max-width:320px;min-height:38px;margin:0" disabled>' +
+      '<span id="sl-count" style="color:#666f85;font-size:.82rem"></span></div>' +
+    '<div id="sl-body" role="region" aria-live="polite" style="flex:1;min-height:80px;overflow:auto;border:1px solid #e2e6ef;border-radius:12px"><p style="margin:16px;color:#666f85">' + tr('studentListLoading') + '</p></div>' +
+    '<p role="note" style="margin:10px 0 0;color:#8a5a14;font-size:.78rem">' + tr('studentListPrivacy') + '</p>' +
+    '<div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="btn-primary" id="sl-close" style="padding:10px 16px;border-radius:11px;width:auto">' + (state_lang === 'en' ? 'Close' : 'ปิด') + '</button></div>' +
+  '</div></div>');
+  var rows = [];
+  function close() { rows = []; overlay.remove(); }
+  overlay.querySelector('#sl-close').addEventListener('click', close);
+  document.body.appendChild(overlay);
+  makeDialogAccessible_(overlay, { label: tr('studentListTitle') });
+
+  var body = overlay.querySelector('#sl-body'), count = overlay.querySelector('#sl-count'), search = overlay.querySelector('#sl-search');
+  function paint() {
+    var q = String(search.value || '').trim().toLowerCase();
+    var shown = q ? rows.filter(function (r) { return (r.studentId + ' ' + r.name).toLowerCase().indexOf(q) !== -1; }) : rows;
+    count.textContent = q ? trf('studentListFiltered', { shown: shown.length, n: rows.length }) : trf('studentListCount', { n: rows.length });
+    if (!shown.length) { body.innerHTML = '<p style="margin:16px;color:#666f85">' + tr('studentListNoMatch') + '</p>'; return; }
+    var th = 'padding:9px 10px;text-align:left;border-bottom:1px solid #e2e6ef;color:#666f85;font-size:.74rem;font-weight:700;background:#fbfaff;position:sticky;top:0';
+    var td = 'padding:8px 10px;border-bottom:1px solid #eef0f6;font-size:.86rem';
+    body.innerHTML = '<table class="data-table" style="width:100%;border-collapse:collapse"><thead><tr>' +
+      '<th style="' + th + ';width:48px">#</th><th style="' + th + ';width:130px">' + tr('thStudentId') + '</th><th style="' + th + '">' + tr('thStudentName') + '</th><th style="' + th + '">' + tr('thStudentMajor') + '</th></tr></thead><tbody>' +
+      shown.map(function (r, i) {
+        return '<tr><td style="' + td + '">' + (i + 1) + '</td><td style="' + td + '">' + esc(r.studentId) + '</td><td style="' + td + '">' + esc(r.name) + '</td>' +
+          '<td style="' + td + ';color:#666f85">' + esc([r.major, r.facName].filter(Boolean).join(' · ')) + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  api('getSectionStudents', s.sectionKey).then(function (list) {
+    if (!document.body.contains(overlay)) return;      // ปิดหน้าต่างไปแล้ว ไม่เก็บข้อมูลต่อ
+    rows = (list || []).slice().sort(function (a, b) { return String(a.studentId).localeCompare(String(b.studentId)); });
+    if (!rows.length) { body.innerHTML = '<p style="margin:16px;color:#666f85">' + tr('studentListEmpty') + '</p>'; count.textContent = trf('studentListCount', { n: 0 }); return; }
+    search.disabled = false;
+    search.addEventListener('input', paint);
+    paint();
+  }).catch(function (err) {
+    if (!document.body.contains(overlay)) return;
+    body.innerHTML = '<p role="alert" style="margin:16px;color:#943c4c">' + esc(String(err && err.message ? err.message : err)) + '</p>';
+  });
 }
 
 /* ===================================================================
