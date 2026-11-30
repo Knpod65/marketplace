@@ -102,8 +102,7 @@ function assertWritable_(session, kind /* 'schedule' | 'file' */) {
 1. **ตอนที่ยังไม่มีวัน/เวลาสอบ** (opencourse 2/2569 มี `MID_DAY` 51 จาก 167 แถว) ให้อาจารย์เลือกเองในช่วงที่ 1 (1–11 ธ.ค.)
    แล้วส่งข้อสอบต่อได้ทันทีจนถึง 29 ธ.ค. ไม่ต้องรอ admin `phaseEditable` ของช่วงที่ 2 ต้องนับตอนที่อาจารย์เลือกวันไว้แล้วด้วย
    (ไม่ใช่เฉพาะวันจาก opencourse) ส่วนตอนที่ไม่เลือกภายใน 11 ธ.ค. จะถูกจัดเป็น “ไม่อยู่ในช่วงนี้” ตามกลไกเดิม
-2. **ผู้สอนร่วม (`coinstruc`)**: ยังไม่มีตัวนำเข้า ถ้าต้องการ ให้เพิ่ม `importCoInstructors(csv)` ที่อ่าน
-   `COURESNO, SECLEC, SECLAB, LECTURER` แล้วเพิ่มผู้สอนให้ตอนนั้น (131202/131206 เซค 701 มี 2 คน → รอผู้รับผิดชอบกดยืนยัน)
+2. **ผู้สอนร่วม (`coinstruc`) และรายชื่อนักศึกษา**: นำเข้าที่ e-Overloadpay แล้วให้ `triggerEtlPull` ดึงมา ดูหัวข้อ 8
 3. **ตั้งค่า 2/69** (กรอกในหน้า Admin เป็นเวลาไทย ระบบเก็บเป็นเวลาสากล)
 
 | ฟิลด์ | เวลาไทย (UTC+7) | เวลาสากล (UTC) |
@@ -111,3 +110,78 @@ function assertWritable_(session, kind /* 'schedule' | 'file' */) {
 | openAt | 1 ธ.ค. 2026 00:00 | 2026-11-30T17:00:00Z |
 | closeAt | 11 ธ.ค. 2026 23:59 | 2026-12-11T16:59:00Z |
 | filesCloseAt | 29 ธ.ค. 2026 23:59 | 2026-12-29T16:59:00Z |
+
+
+## 8) `triggerEtlPull`: ดึงนักศึกษา (พร้อมชื่อ) และผู้สอนร่วมจาก e-Overloadpay
+
+### ลำดับงานของแอดมิน
+1. ที่ **e-Overloadpay** นำเข้า 3 ไฟล์ของภาค 2/2569: `opencourse`, `coinstruc`, รายชื่อนักศึกษา (`studentfacofregistall`)
+2. ที่ **e-exam** กด “ซิงก์ข้อมูลภาคนี้” → เรียก `triggerEtlPull(termId)` (ไม่ต้องอัปโหลดไฟล์ใน e-exam และไม่ต้องมีตัวอ่าน xlsx)
+3. สร้างรอบ MID แล้วตั้งวันที่ตามหัวข้อ 4
+
+### ข้อมูลต้นทางที่ e-Overloadpay ต้องเปิดให้ดึง (ตรวจจากไฟล์จริงแล้ว)
+
+| ชุดข้อมูล | คอลัมน์ | ใช้ทำอะไรใน e-exam |
+|---|---|---|
+| วิชา–ตอน (opencourse) | `COURESNO, TITLE, SECLEC, SECLAB, LECTURER, MID_DAY, MID_TIME, …` | มีอยู่แล้ว (ตารางสอบ/ผู้สอนหลัก) |
+| ผู้สอนร่วม (coinstruc) | `COURESNO, SECLEC, SECLAB, LECTURER` | เพิ่มผู้สอนของตอนนั้น |
+| นักศึกษา | `ID, NAME, SNAME, COURSENO, SECLEC, SECLAB, TYPE_REGIST, MAJOR, FAC_ID, FAC_NAME` | รายชื่อนักศึกษาต่อตอน (ใหม่) |
+
+ไม่ต้องดึง `GRADE` (ว่างทั้งหมด), `CRELEC/CRELAB`, `TRM/SEMESTER/YEAR` (ใช้ `termId` ของการซิงก์แทน)
+
+คีย์ของตอน = `(COURESNO, SECLEC, SECLAB)` ใช้คีย์เดียวกับ opencourse/ชีตวิชา–ตอนของ e-exam
+บังคับรูปแบบก่อนเทียบ: `COURESNO` เป็นสตริง 6 หลัก, `SECLEC/SECLAB` เป็นสตริง 3 หลักเติม 0 นำหน้า (`"001"`, `"000"`)
+
+### ผลตรวจข้อมูล 2/2569 (ใช้เป็น acceptance check หลังซิงก์)
+
+| รายการ | ค่าที่ควรได้ |
+|---|---|
+| วิชา–ตอนใน opencourse | 167 ตอน / 95 วิชา |
+| ตอนที่มีนักศึกษา | 161 ตอน / 92 วิชา (**ทุกตอนในไฟล์นักศึกษามีใน opencourse** ไม่มีตอนกำพร้า) |
+| ตอนที่ไม่มีนักศึกษา | 6 ตอน (ปกติ ไม่ต้อง error) |
+| แถวนักศึกษา | 7,806 แถว / ประมาณ 5,074 คน / 20 คณะ |
+| ผู้สอนร่วม | 15 แถว / 13 ตอน (131202-701 และ 131206-701 มี 2 คน), ทั้ง 13 ตอนมีใน opencourse |
+| ข้อมูลไม่สมบูรณ์ที่ต้องรับได้ | `SNAME` ว่าง 169 แถว, `MAJOR` ว่าง 6 แถว |
+
+### ที่เก็บข้อมูลใน e-exam
+
+ชีตใหม่ `Students` (หรือแท็บต่อภาค) หนึ่งแถวต่อ (นักศึกษา × ตอน):
+
+`termId, studentId, firstName, lastName, courseNo, secLec, secLab, registType, major, facId, facName, pulledAt`
+
+- คีย์ไม่ซ้ำ: `termId + studentId + courseNo + secLec + secLab`
+- การซิงก์ซ้ำต้อง **แทนที่ทั้งภาค** (ลบแถวของ `termId` เดิมแล้วเขียนใหม่ในธุรกรรมเดียว) ให้ตรงกับข้อความ “แทนข้อมูลสำเนาเดิม” ที่หน้าบ้านยืนยันอยู่แล้ว
+- ผู้สอนร่วมให้เขียนเข้าตารางผู้สอนต่อตอนเดิม (ไม่ต้องมีชีตแยก) ตอนที่มีผู้สอนมากกว่า 1 คนเข้ากลไก “รอผู้รับผิดชอบกดยืนยัน” ที่มีอยู่แล้ว (`autoAssignedCount` นับเฉพาะตอนที่มีผู้สอนคนเดียว)
+
+### ผลลัพธ์ของ `triggerEtlPull` (หน้าบ้านอ่านฟิลด์เดิมอยู่ จึงเพิ่มฟิลด์ใหม่ได้โดยไม่กระทบ)
+
+```js
+return {
+  sessionId, coursesCount, matchedCount, unmatchedCount, autoAssignedCount,   // เดิม
+  studentRows: n,        // จำนวนแถวนักศึกษาที่เขียน
+  studentCount: m,       // จำนวนนักศึกษาไม่ซ้ำ
+  sectionsWithStudents: k,
+  orphanStudentRows: o,  // แถวที่ไม่มีตอนใน opencourse (ควรเป็น 0) เก็บไว้แต่ไม่ผูกกับตอน
+  coInstructorRows: c    // แถวผู้สอนร่วมที่เพิ่มสำเร็จ
+};
+```
+บันทึกตัวเลขเหล่านี้ลง import log ด้วย (หน้า “ซิงก์ล่าสุด” อ่านจาก log) **ห้ามบันทึกชื่อ/รหัสนักศึกษาลง log**
+
+### API ใหม่: `getSectionStudents(sectionKey)`
+
+```js
+function getSectionStudents(token, sectionKey) {
+  var user = requireUser_(token);
+  var sec  = getSection_(sectionKey);                 // ตอนของรอบที่ active
+  if (!(isAdmin_(user) || isInstructorOfSection_(user, sec))) throw new Error('ไม่มีสิทธิ์ดูรายชื่อนักศึกษา');
+  var rows = studentsOf_(sec).sort(byStudentId_);
+  auditLog_(user, 'view_students', sectionKey, rows.length);   // เก็บแค่ใคร/ตอนไหน/กี่คน
+  return rows.map(function (r) { return { studentId: r.studentId, name: (r.firstName + ' ' + (r.lastName || '')).trim(), major: r.major, facName: r.facName, registType: r.registType }; });
+}
+```
+- สิทธิ์: แอดมิน และผู้สอนของตอนนั้น (รวมผู้สอนร่วม) เท่านั้น ผู้ใช้อื่นต้องไม่เห็น
+- ไม่ฝังรายชื่อนักศึกษาลงใน payload ของรายการตอน (`listSections`) ให้ดึงเมื่อเปิดหน้ารายชื่อเท่านั้น
+- ข้อมูลส่วนบุคคล: จำกัดสิทธิ์ตามข้างต้น ไม่ใส่ในอีเมลแจ้งเตือน ไม่ใส่ใน URL/query string และลบข้อมูลเมื่อสิ้นสุดภาคตามนโยบายของคณะ
+
+### งานฝั่งหน้าบ้านที่ตามมา (ยังไม่ได้ทำ)
+หน้ารายชื่อนักศึกษาต่อตอนที่เรียก `getSectionStudents` (รอเลือกตำแหน่งปุ่ม เช่น ในหน้ารายละเอียดของแต่ละตอน)
