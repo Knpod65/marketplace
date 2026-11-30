@@ -143,14 +143,17 @@ function assertWritable_(session, kind /* 'schedule' | 'file' */) {
 | ผู้สอนร่วม | 15 แถว / 13 ตอน (131202-701 และ 131206-701 มี 2 คน), ทั้ง 13 ตอนมีใน opencourse |
 | ข้อมูลไม่สมบูรณ์ที่ต้องรับได้ | `SNAME` ว่าง 169 แถว, `MAJOR` ว่าง 6 แถว |
 
-### ที่เก็บข้อมูลใน e-exam
+### ที่เก็บข้อมูลใน e-exam (ตามมาตรฐาน TA-Connect BLUEPRINT หัวข้อ 5)
 
-ชีตใหม่ `Students` (หรือแท็บต่อภาค) หนึ่งแถวต่อ (นักศึกษา × ตอน):
+ชีต `Students` หนึ่งแถวต่อ (นักศึกษา × ตอน) หัวตาราง:
 
-`termId, studentId, firstName, lastName, courseNo, secLec, secLab, registType, major, facId, facName, pulledAt`
+`studentRowId, termId, studentId, firstName, lastName, courseNo, secLec, secLab, registType, major, facId, facName, pulledAt, Created_By, Created_At, Updated_By, Updated_At, Is_Deleted`
 
-- คีย์ไม่ซ้ำ: `termId + studentId + courseNo + secLec + secLab`
-- การซิงก์ซ้ำต้อง **แทนที่ทั้งภาค** (ลบแถวของ `termId` เดิมแล้วเขียนใหม่ในธุรกรรมเดียว) ให้ตรงกับข้อความ “แทนข้อมูลสำเนาเดิม” ที่หน้าบ้านยืนยันอยู่แล้ว
+- `studentRowId` เป็น Primary Key ข้อความ (`STU-B<เวลาซิงก์>-<ลำดับ>`) ไม่ซ้ำข้ามรอบซิงก์ โค้ดอ้างคอลัมน์ด้วย “ชื่อหัว” เสมอ จึงสลับลำดับคอลัมน์ได้
+- ซิงก์ซ้ำเป็น **soft delete**: แถว active เดิมของภาคนั้นถูกติด `Is_Deleted=TRUE` แล้วเพิ่มชุดใหม่ ภาคอื่นไม่ถูกแตะ และเขียนชุดใหม่สำเร็จก่อนจึงลบชุดเดิม
+- แถว soft delete ยังมีชื่อนักศึกษาอยู่ จึงมี `purgeDeletedStudents_(วัน, ผู้สั่ง)` (เรียกด้วยมือโดยแอดมิน ไม่เปิดให้หน้าเว็บเรียก) ล้างของที่เกินกำหนดออกจริง ควรกำหนดรอบล้างตามนโยบายของคณะ
+- ช่องข้อความอิสระ (`firstName, lastName, major, facName`) ใส่ `'` นำหน้าถ้าขึ้นต้นด้วย `= + - @` กัน formula injection และถอดออกตอนอ่าน; คอลัมน์รหัส/ตอน/วันที่ตั้งเป็นข้อความ
+- ทุกการเขียนผ่าน `stuWithLock_` (ลองใหม่แบบ backoff, ปล่อย lock ใน `finally`)
 - ผู้สอนร่วมให้เขียนเข้าตารางผู้สอนต่อตอนเดิม (ไม่ต้องมีชีตแยก) ตอนที่มีผู้สอนมากกว่า 1 คนเข้ากลไก “รอผู้รับผิดชอบกดยืนยัน” ที่มีอยู่แล้ว (`autoAssignedCount` นับเฉพาะตอนที่มีผู้สอนคนเดียว)
 
 ### ผลลัพธ์ของ `triggerEtlPull` (หน้าบ้านอ่านฟิลด์เดิมอยู่ จึงเพิ่มฟิลด์ใหม่ได้โดยไม่กระทบ)
@@ -169,16 +172,16 @@ return {
 
 ### API ใหม่: `getSectionStudents(token, sectionKey)` — โค้ดเต็มอยู่ที่ `backend-student-list.gs`
 
-ไฟล์นั้นมีทั้งหมดนี้ (Apps Script V8): ชีต `Students` + `Audit_StudentView`, `etlPullStudents_` (เรียกจาก `triggerEtlPull`),
-`replaceTermStudents_` (แทนทั้งภาคใน LockService และตั้งคอลัมน์เป็นข้อความกันเลข 0 นำหน้าหาย),
-`getSectionStudents`, `canViewStudents_` และ audit log ที่ไม่มีข้อมูลส่วนบุคคล
+ไฟล์นั้นมีทั้งหมดนี้ (Apps Script V8): ชีต `Students` + `Audit_Log` (ชีตกลางตาม blueprint), `etlPullStudents_` (เรียกจาก `triggerEtlPull`),
+`replaceTermStudents_` (soft delete ทั้งภาคใน lock เดียว ตั้งคอลัมน์รหัส/ตอนเป็นข้อความกันเลข 0 นำหน้าหาย), `purgeDeletedStudents_`,
+`getSectionStudents`, `canViewStudents_` และ Audit_Log (`student_list_view/denied/not_found`, `students_synced`, `students_purged`) ที่ไม่มีข้อมูลส่วนบุคคล
 จุดเชื่อมกับระบบเดิม 4 จุดอยู่ในบล็อก ADAPTERS ที่หัวไฟล์: `requireUser_`, `getActiveSession_`, `getSectionByKey_`, `fetchOverloadStudents_`
-ทดสอบด้วย `node backend-student-list.test.js` (8 กรณี: สิทธิ์ผู้สอน/ผู้สอนร่วม/แอดมิน, ผู้อื่นถูกปฏิเสธ, ไม่มี token, audit ไม่รั่วข้อมูล,
-แทนเฉพาะภาคเดียว, ต้นทางว่างต้องไม่ลบข้อมูลเดิม, normalize ตอน/รหัสวิชา, สกุลว่าง)
+ทดสอบด้วย `node backend-student-list.test.js` (16 กรณี: สิทธิ์ผู้สอน/ผู้สอนร่วม/แอดมิน, ผู้อื่นถูกปฏิเสธ, ไม่มี token, audit ไม่รั่วข้อมูล,
+soft delete เฉพาะภาคเดียว, สลับคอลัมน์ได้, PK ไม่ชน, กัน formula injection, lock backoff, ต้นทางว่างต้องไม่ลบข้อมูลเดิม, purge, normalize ตอน/รหัสวิชา, สกุลว่าง)
 
 หลักการที่บังคับในโค้ด
 - สิทธิ์: `ALLOWED_ROLES` (ค่าเริ่มต้น `admin`) + ผู้สอนทุกคนของตอน (รวมผู้สอนร่วม) + ผู้รับผิดชอบ; นอกนั้นโยน “ไม่มีสิทธิ์ดูรายชื่อนักศึกษา”
-- ไม่ฝังรายชื่อใน `listSections`, ไม่ใช้ CacheService เก็บรายชื่อ, ไม่เขียนชื่อ/รหัสลง log
+- ไม่ฝังรายชื่อใน `listSections`, ไม่ใช้ CacheService เก็บรายชื่อ, ไม่เขียนชื่อ/รหัสลง log, DTO ส่งเฉพาะ 5 ฟิลด์ (ไม่ส่ง PK/Created_*/pulledAt)
 - ชีต `Students` ซ่อนไว้ ต้องจำกัดสิทธิ์แชร์สเปรดชีตเท่าที่จำเป็น (ใครเปิดไฟล์ได้ก็เห็นชื่อ นศ. ถ้าไม่ได้จำกัด)
 
 ### งานฝั่งหน้าบ้านที่ตามมา (ยังไม่ได้ทำ)

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="th">
 <head>
   <base target="_top">
   <meta charset="utf-8">
@@ -137,6 +137,9 @@
 <style id="prototype-design-overrides">
   :root{
     --ink:#1a2136;--ink-soft:#3c4560;--muted:#666f85;
+    --ok-border:#d3e8dc;--ok-bg:#f1fbf6;--ok-text:#1f5a40;
+    --danger-border:#efc8cf;--danger-bg:#fff4f6;--danger-text:#943c4c;--warn-text:#8a5a14;
+    --locked-bg:#f6f7fa;--locked-text:#5a6277;
     /* Faculty color per th.wikipedia.org's infobox for this faculty: "สีกรมท่า"
        (a traditional Thai navy/indigo), not CMU's own university purple
        (#9E76B4, "สีม่วงดอกรัก" per cmu.ac.th/content/images/university/cmucolor.pdf).
@@ -451,7 +454,7 @@
     .instructor-stats{grid-template-columns:1fr}.instructor-responsibility{display:grid}.priority-task{grid-template-columns:30px minmax(0,1fr)}.priority-task button{grid-column:2}
   }
 </style>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js" integrity="sha384-uLiAv4VcjM5H2Jsqzl8EajEaxPugj1CIzQaCjQ8c5//vC+elhxO5pZfXGxoLQi1W" crossorigin="anonymous"></script>
 </head>
 <body>
 
@@ -2324,7 +2327,7 @@ function statusLabel(s) {
       deadlineStateHtml_(ctx.filesCloseAt, phase === 'files', now) + '</div>' +
       '</div>' +
       '<div class="row" style="margin-top:12px">' +
-      '<button type="button" class="btn-primary" style="width:auto" onclick="doUpdateDeadlines()">บันทึกกำหนดปิดรับ</button>' +
+      '<button type="button" class="btn-primary" id="btn-update-deadlines" style="width:auto" onclick="doUpdateDeadlines()">บันทึกกำหนดปิดรับ</button>' +
       '<button type="button" class="btn-secondary" style="width:auto" onclick="clearDeadlineField(\'dl-close\')">ล้างของช่วงที่ 1</button>' +
       '<button type="button" class="btn-secondary" style="width:auto" onclick="clearDeadlineField(\'dl-files-close\')">ล้างของช่วงที่ 2</button>' +
       '</div><div id="deadline-msg"></div>';
@@ -2361,12 +2364,15 @@ function statusLabel(s) {
       ? 'ช่วงที่ 1 (เลือกวัน/เวลา + ส่งข้อสอบ) ถึง ' + payload.closeAt.replace('T', ' ') + '\nช่วงที่ 2 (ส่งข้อสอบอย่างเดียว) ถึง ' + payload.filesCloseAt.replace('T', ' ') + '\n\nระบบจะสลับช่วงเองตามวันที่นี้ ยืนยันหรือไม่?'
       : 'โหมดกดสลับเอง — ช่วงที่กำลังเปิดอยู่จะปิดรับ ' + ((String(ctx.phase || 'collect') === 'files' ? payload.filesCloseAt : payload.closeAt) || 'ไม่กำหนด').replace('T', ' ') + '\n\nยืนยันหรือไม่?';
     if (!window.confirm(warn)) return;
+    var saveBtn = document.getElementById('btn-update-deadlines');
+    if (saveBtn) { if (saveBtn.disabled) return; saveBtn.disabled = true; saveBtn.innerHTML = '<span class="spinner"></span>กำลังบันทึก...'; }   // กันกดซ้ำ
     api('updateSessionDeadlines', sendPayload()).then(function (res) {
       setMsg('deadline-msg', res.message || 'บันทึกแล้ว', 'ok');
       refreshActiveSessionContext();
       invalidateCache();
       rerenderIfActive('sessions', renderSessions);
     }).catch(function (err) {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'บันทึกกำหนดปิดรับ'; }
       setMsg('deadline-msg', String(err && err.message ? err.message : err));
     });
   }
@@ -2426,12 +2432,12 @@ function statusLabel(s) {
       var termOptions = terms.map(function (term) {
         return '<option value="' + escapeHtml(term.sessionId) + '"' + (String(term.sessionId) === String(preferredTerm) ? ' selected' : '') + '>' + escapeHtml(term.sessionId + ' · ' + (term.name || '')) + '</option>';
       }).join('');
-      var form = '<div class="field-grid"><div><label>ภาคการศึกษาหลัก</label><select id="es-term" onchange="updateSessionSyncStatus()">' + termOptions + '</select></div>' +
-        '<div><label>ประเภทรอบสอบ</label><select id="es-type"><option value="MID">กลางภาค</option><option value="FINAL">ปลายภาค</option></select></div>' +
-        '<div><label>ชื่อรอบสอบ</label><input type="text" id="es-name" placeholder="เว้นว่างเพื่อสร้างชื่ออัตโนมัติ"></div>' +
-        '<div><label>เริ่มเปิดรับ</label><input type="datetime-local" id="es-open"></div>' +
-        '<div><label>ช่วงที่ 1 · ปิดรับเลือกวัน/เวลาสอบ</label><input type="datetime-local" id="es-close"></div>' +
-        '<div><label>ช่วงที่ 2 · ปิดรับข้อสอบ</label><input type="datetime-local" id="es-files-close"></div></div>' +
+      var form = '<div class="field-grid"><div><label for="es-term">ภาคการศึกษาหลัก</label><select id="es-term" onchange="updateSessionSyncStatus()">' + termOptions + '</select></div>' +
+        '<div><label for="es-type">ประเภทรอบสอบ</label><select id="es-type"><option value="MID">กลางภาค</option><option value="FINAL">ปลายภาค</option></select></div>' +
+        '<div><label for="es-name">ชื่อรอบสอบ</label><input type="text" id="es-name" placeholder="เว้นว่างเพื่อสร้างชื่ออัตโนมัติ"></div>' +
+        '<div><label for="es-open">เริ่มเปิดรับ</label><input type="datetime-local" id="es-open"></div>' +
+        '<div><label for="es-close">ช่วงที่ 1 · ปิดรับเลือกวัน/เวลาสอบ</label><input type="datetime-local" id="es-close"></div>' +
+        '<div><label for="es-files-close">ช่วงที่ 2 · ปิดรับข้อสอบ</label><input type="datetime-local" id="es-files-close"></div></div>' +
         '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="es-auto" checked style="width:auto;min-height:0;margin:0"> สลับช่วงอัตโนมัติตามวันที่ (ช่วงที่ 1 ทำได้ทั้งเลือกวัน/เวลาและส่งข้อสอบ ช่วงที่ 2 ส่งข้อสอบอย่างเดียว)</label>' +
         '<p class="muted" style="margin:8px 0 0">เวลาที่กรอกคือเวลาประเทศไทย (UTC+7) ระบบแปลงเป็นเวลาสากล (UTC) ก่อนบันทึก</p>' +
         '<div class="wizard-note" id="es-sync-status">กำลังตรวจสถานะข้อมูล...</div>' +
@@ -3715,6 +3721,7 @@ function ensureHelpFab() {
  * MutationObserver keeps later renders translated on its own.
  */
 function syncLangButton_() {
+  document.documentElement.lang = state_lang === 'en' ? 'en' : 'th';          // WCAG 3.1.1: ให้ screen reader เลือกเสียงภาษาถูก
   var btn = document.querySelector('.language-button');
   if (!btn) return;
   btn.textContent = state_lang === 'en' ? 'EN' : 'TH';
@@ -3833,7 +3840,7 @@ function normalizeSectionForClient_(s) {
  */
 function homeSlotCells_(s) {
   var fmt = s._wizardFormat || '';
-  var muted = 'color:#8a91a6';
+  var muted = 'color:var(--locked-text)';
   if (fmt && fmt !== 'central') {
     var label = fmt === 'online' ? tr('optOnlineLabel') : fmt === 'no_exam' ? tr('optNoExamLabel')
       : fmt === 'unscheduled' ? tr('optUnscheduledLabel')
@@ -3938,13 +3945,13 @@ function renderHomeSections_(sections) {
     ));
 
     if (isRoundClosed_()) {
-      wrap.appendChild(el('<div role="note" style="margin:0 0 16px;padding:13px 15px;border:1px solid #efc8cf;border-radius:14px;background:#fff4f6;color:#943c4c;font-size:.88rem">' +
+      wrap.appendChild(el('<div role="note" style="margin:0 0 16px;padding:13px 15px;border:1px solid var(--danger-border);border-radius:14px;background:var(--danger-bg);color:var(--danger-text);font-size:.88rem">' +
         '<strong style="display:block;margin-bottom:3px">' + tr('roundClosedTitle') + '</strong>' + tr('roundClosedBody') + '</div>'));
     } else if (!isFileRound_() && examAutoMode_()) {
       var p1 = state.activeSession || {};
       var p1Lines = (p1.closeAt ? '<div style="margin-top:6px;font-weight:700">' + esc(trf('phaseOneDeadline', { time: fmtDateTimeIntl_(p1.closeAt) })) + '</div>' : '') +
         (p1.filesCloseAt ? '<div style="font-weight:700">' + esc(trf('phaseOneFilesLine', { time: fmtDateTimeIntl_(p1.filesCloseAt) })) + '</div>' : '');
-      wrap.appendChild(el('<div role="note" style="margin:0 0 16px;padding:13px 15px;border:1px solid #d3e8dc;border-radius:14px;background:#f1fbf6;color:#1f5a40;font-size:.88rem">' +
+      wrap.appendChild(el('<div role="note" style="margin:0 0 16px;padding:13px 15px;border:1px solid var(--ok-border);border-radius:14px;background:var(--ok-bg);color:var(--ok-text);font-size:.88rem">' +
         '<strong style="display:block;margin-bottom:3px">' + tr('phaseOneBannerTitle') + '</strong>' + tr('phaseOneBannerBody') + p1Lines + '</div>'));
     }
     if (isFileRound_() && !isRoundClosed_()) {
@@ -3972,15 +3979,15 @@ function renderHomeSections_(sections) {
       var locked = isFileRound_() && !s._phaseEditable;
       if (locked && !lockedHeaderDone) {
         lockedHeaderDone = true;
-        var sep = el('<tr><td colspan="8" style="padding:14px 8px 6px;border-bottom:1px solid #e2e6ef;color:#8a91a6;font-size:.76rem;font-weight:700">' + tr('roundTwoLockedGroup') + '</td></tr>');
+        var sep = el('<tr><td colspan="8" style="padding:14px 8px 6px;border-bottom:1px solid #e2e6ef;color:var(--locked-text);font-size:.76rem;font-weight:700">' + tr('roundTwoLockedGroup') + '</td></tr>');
         tbody.appendChild(sep);
       }
-      var tr_ = el('<tr' + (locked ? ' style="opacity:.45"' : '') + '></tr>');
+      var tr_ = el('<tr' + (locked ? ' style="background:var(--locked-bg);color:var(--locked-text)"' : '') + '></tr>');   // เดิมลด opacity ทั้งแถวทำให้ตัวอักษรตัดกันไม่ถึง 4.5:1
       // วัน/เวลาในตารางต้องสะท้อนคำตอบของอาจารย์ -- เดิมแสดงวันสอบทางการเสมอ แม้อาจารย์
       // เลือกสอบนอกตาราง/ออนไลน์/ไม่มีสอบแล้ว กดส่งไปก็เห็นวันเดิม จึงเข้าใจว่าระบบไม่บันทึก
       var slot = homeSlotCells_(s);
       tr_.innerHTML =
-        '<td class="center" style="text-align:center"><span class="check-dot ' + (s.completed?'done':'pending') + '" style="display:inline-grid;width:24px;height:24px;place-items:center;border-radius:99px;' + (s.completed?'background:#e9f4ee;color:#3d7b62':'background:#f1f2f6;color:#9aa0b4') + '">' +
+        '<td class="center" style="text-align:center"><span class="check-dot ' + (s.completed?'done':'pending') + '" style="display:inline-grid;width:24px;height:24px;place-items:center;border-radius:99px;' + (s.completed?'background:#e9f4ee;color:#3d7b62':'background:#f1f2f6;color:#5f667a') + '">' +
           (s.completed
             ? '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M20 6 9 17l-5-5"/></svg>'
             : '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:15px;height:15px"><path d="M6 6l12 12M18 6 6 18"/></svg>') +
@@ -4079,7 +4086,7 @@ function renderHomeSections_(sections) {
       if (locked) {
         // ปุ่มแก้ไขถูกปิด แต่ยังกดดูสรุปของสิ่งที่เคยกรอกไว้ได้
         var lockedWrap = el('<div style="display:flex;flex-direction:column;gap:3px"></div>');
-        lockedWrap.appendChild(el('<span title="' + esc(tr('roundTwoLockedHint')) + '" style="color:#8a91a6;font-size:.78rem;font-weight:600">' + tr('roundTwoLockedRow') + '</span>'));
+        lockedWrap.appendChild(el('<span title="' + esc(tr('roundTwoLockedHint')) + '" style="color:var(--locked-text);font-size:.78rem;font-weight:600">' + tr('roundTwoLockedRow') + '</span>'));
         var lockedView = el('<button type="button" class="btn-ghost" style="font-size:.76rem;padding:0;border:0;background:none;color:#28406f;text-decoration:underline;cursor:pointer;text-align:left">' + tr('viewSummaryLink') + '</button>');
         lockedView.addEventListener('click', function(){ openViewSummaryModal(s); });
         lockedWrap.appendChild(lockedView);
@@ -4188,12 +4195,12 @@ function openViewSummaryModal(s){
 function openStudentListModal(s) {
   var overlay = el('<div class="overlay" style="position:fixed;inset:0;z-index:90;background:rgba(26,33,54,.42);display:grid;place-items:center;padding:16px"><div class="modal modal-wide" style="width:min(760px,100%);max-height:90vh;display:flex;flex-direction:column;border:1px solid #d9deea;border-radius:18px;background:#fff;padding:20px;box-shadow:0 30px 80px rgba(26,33,54,.25)">' +
     '<h3 style="margin:0 0 4px;font-size:1.02rem">' + tr('studentListTitle') + '</h3>' +
-    '<p style="margin:0 0 10px;color:#666f85;font-size:.85rem">' + esc(s.courseCode) + ' · ' + esc(s.courseTitle) + ' · ' + (state_lang === 'en' ? 'Sec ' : 'ตอน ') + esc(s.sec) + '</p>' +
+    '<p style="margin:0 0 10px;color:var(--muted);font-size:.85rem">' + esc(s.courseCode) + ' · ' + esc(s.courseTitle) + ' · ' + (state_lang === 'en' ? 'Sec ' : 'ตอน ') + esc(s.sec) + '</p>' +
     '<div id="sl-bar" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">' +
       '<input id="sl-search" type="search" placeholder="' + esc(tr('studentListSearch')) + '" aria-label="' + esc(tr('studentListSearch')) + '" style="flex:1;min-width:180px;max-width:320px;min-height:38px;margin:0" disabled>' +
-      '<span id="sl-count" style="color:#666f85;font-size:.82rem"></span></div>' +
-    '<div id="sl-body" role="region" aria-live="polite" style="flex:1;min-height:80px;overflow:auto;border:1px solid #e2e6ef;border-radius:12px"><p style="margin:16px;color:#666f85">' + tr('studentListLoading') + '</p></div>' +
-    '<p role="note" style="margin:10px 0 0;color:#8a5a14;font-size:.78rem">' + tr('studentListPrivacy') + '</p>' +
+      '<span id="sl-count" role="status" style="color:var(--muted);font-size:.82rem"></span></div>' +
+    '<div id="sl-body" role="region" aria-label="' + esc(tr('studentListTitle')) + '" tabindex="0" style="flex:1;min-height:80px;overflow:auto;border:1px solid #e2e6ef;border-radius:12px"><p style="margin:16px;color:var(--muted)">' + tr('studentListLoading') + '</p></div>' +
+    '<p role="note" style="margin:10px 0 0;color:var(--warn-text);font-size:.78rem">' + tr('studentListPrivacy') + '</p>' +
     '<div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="btn-primary" id="sl-close" style="padding:10px 16px;border-radius:11px;width:auto">' + (state_lang === 'en' ? 'Close' : 'ปิด') + '</button></div>' +
   '</div></div>');
   var rows = [];
@@ -4207,26 +4214,26 @@ function openStudentListModal(s) {
     var q = String(search.value || '').trim().toLowerCase();
     var shown = q ? rows.filter(function (r) { return (r.studentId + ' ' + r.name).toLowerCase().indexOf(q) !== -1; }) : rows;
     count.textContent = q ? trf('studentListFiltered', { shown: shown.length, n: rows.length }) : trf('studentListCount', { n: rows.length });
-    if (!shown.length) { body.innerHTML = '<p style="margin:16px;color:#666f85">' + tr('studentListNoMatch') + '</p>'; return; }
-    var th = 'padding:9px 10px;text-align:left;border-bottom:1px solid #e2e6ef;color:#666f85;font-size:.74rem;font-weight:700;background:#fbfaff;position:sticky;top:0';
+    if (!shown.length) { body.innerHTML = '<p style="margin:16px;color:var(--muted)">' + tr('studentListNoMatch') + '</p>'; return; }
+    var th = 'padding:9px 10px;text-align:left;border-bottom:1px solid #e2e6ef;color:var(--muted);font-size:.74rem;font-weight:700;background:#fbfaff;position:sticky;top:0';
     var td = 'padding:8px 10px;border-bottom:1px solid #eef0f6;font-size:.86rem';
-    body.innerHTML = '<table class="data-table" style="width:100%;border-collapse:collapse"><thead><tr>' +
-      '<th style="' + th + ';width:48px">#</th><th style="' + th + ';width:130px">' + tr('thStudentId') + '</th><th style="' + th + '">' + tr('thStudentName') + '</th><th style="' + th + '">' + tr('thStudentMajor') + '</th></tr></thead><tbody>' +
+    body.innerHTML = '<table class="data-table" aria-label="' + esc(tr('studentListTitle')) + '" style="width:100%;border-collapse:collapse"><thead><tr>' +
+      '<th scope="col" style="' + th + ';width:48px">#</th><th scope="col" style="' + th + ';width:130px">' + tr('thStudentId') + '</th><th scope="col" style="' + th + '">' + tr('thStudentName') + '</th><th scope="col" style="' + th + '">' + tr('thStudentMajor') + '</th></tr></thead><tbody>' +
       shown.map(function (r, i) {
         return '<tr><td style="' + td + '">' + (i + 1) + '</td><td style="' + td + '">' + esc(r.studentId) + '</td><td style="' + td + '">' + esc(r.name) + '</td>' +
-          '<td style="' + td + ';color:#666f85">' + esc([r.major, r.facName].filter(Boolean).join(' · ')) + '</td></tr>';
+          '<td style="' + td + ';color:var(--muted)">' + esc([r.major, r.facName].filter(Boolean).join(' · ')) + '</td></tr>';
       }).join('') + '</tbody></table>';
   }
   api('getSectionStudents', s.sectionKey).then(function (list) {
     if (!document.body.contains(overlay)) return;      // ปิดหน้าต่างไปแล้ว ไม่เก็บข้อมูลต่อ
     rows = (list || []).slice().sort(function (a, b) { return String(a.studentId).localeCompare(String(b.studentId)); });
-    if (!rows.length) { body.innerHTML = '<p style="margin:16px;color:#666f85">' + tr('studentListEmpty') + '</p>'; count.textContent = trf('studentListCount', { n: 0 }); return; }
+    if (!rows.length) { body.innerHTML = '<p style="margin:16px;color:var(--muted)">' + tr('studentListEmpty') + '</p>'; count.textContent = trf('studentListCount', { n: 0 }); return; }
     search.disabled = false;
     search.addEventListener('input', paint);
     paint();
   }).catch(function (err) {
     if (!document.body.contains(overlay)) return;
-    body.innerHTML = '<p role="alert" style="margin:16px;color:#943c4c">' + esc(String(err && err.message ? err.message : err)) + '</p>';
+    body.innerHTML = '<p role="alert" style="margin:16px;color:var(--danger-text)">' + esc(String(err && err.message ? err.message : err)) + '</p>';
   });
 }
 

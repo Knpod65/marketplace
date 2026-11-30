@@ -4,7 +4,11 @@
  * ครอบคลุม
  *   1) ซิงก์นักศึกษาจาก e-Overloadpay เข้าชีต Students  (etlPullStudents_ → เรียกจาก triggerEtlPull)
  *   2) getSectionStudents(token, sectionKey)             (หน้าบ้านเรียกผ่าน api('getSectionStudents', sectionKey))
- *   3) Audit log การเปิดดูรายชื่อ (ไม่เก็บชื่อ/รหัสนักศึกษา)
+ *   3) Audit_Log การเปิดดู/ซิงก์/ล้างข้อมูล (ไม่เก็บชื่อ/รหัสนักศึกษา)
+ *
+ * ทำตามมาตรฐานทางเทคนิคของ TA-Connect BLUEPRINT หัวข้อ 5: ทุกการเขียนผ่าน lock + backoff, อ่าน/เขียน batch,
+ * อ้างคอลัมน์ด้วยชื่อหัว, Primary Key ข้อความ, Created_/Updated_ + soft delete (Is_Deleted), กัน formula injection,
+ * ส่งกลับเฉพาะ DTO, บันทึก Audit_Log
  *
  * ไฟล์นี้ไม่รู้โครงภายในของ backend เดิม จึงรวมจุดเชื่อมต่อทั้งหมดไว้ที่บล็อก "ADAPTERS" ด้านล่าง
  * (requireUser_, getActiveSession_, getSectionByKey_, fetchOverloadStudents_) ที่เหลือเป็นโค้ดใช้งานได้เลย
@@ -13,13 +17,20 @@
 
 var STU = {
   SHEET: 'Students',
-  AUDIT_SHEET: 'Audit_StudentView',
-  HEADERS: ['termId', 'studentId', 'firstName', 'lastName', 'courseNo', 'secLec', 'secLab',
-            'registType', 'major', 'facId', 'facName', 'pulledAt'],
-  AUDIT_HEADERS: ['at', 'email', 'termId', 'sectionKey', 'count', 'result'],
-  TEXT_COLS: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],   // ทุกคอลัมน์เป็นข้อความ กันรหัส/ตอนที่ขึ้นต้นด้วย 0 ถูกแปลงเป็นตัวเลข
+  AUDIT_SHEET: 'Audit_Log',
+  // ลำดับหัวตารางตอนสร้างชีตใหม่ — โค้ดอื่นอ้างคอลัมน์ด้วย "ชื่อหัว" ผ่าน stuHeaderMap_ ไม่ใช้เลขตายตัว (blueprint 5.1)
+  HEADERS: ['studentRowId', 'termId', 'studentId', 'firstName', 'lastName', 'courseNo', 'secLec', 'secLab',
+            'registType', 'major', 'facId', 'facName', 'pulledAt',
+            'Created_By', 'Created_At', 'Updated_By', 'Updated_At', 'Is_Deleted'],
+  // คอลัมน์ที่ต้องเป็นข้อความล้วน (กัน 001 → 1 และวันที่ ISO ถูกแปลง)
+  TEXT_COLS: ['studentRowId', 'termId', 'studentId', 'courseNo', 'secLec', 'secLab', 'registType', 'facId',
+              'pulledAt', 'Created_At', 'Updated_At'],
+  // คอลัมน์ข้อความอิสระ: ใส่ ' นำหน้าถ้าขึ้นต้นด้วย = + - @ (กัน formula injection, blueprint 5.2)
+  FREE_TEXT_COLS: ['firstName', 'lastName', 'major', 'facName'],
+  AUDIT_HEADERS: ['Audit_Id', 'At', 'Actor', 'Action', 'Entity', 'Entity_Id', 'Detail'],
   ALLOWED_ROLES: ['admin'],                              // role ที่ดูได้ทุกตอน (ผู้สอนของตอนนั้นดูได้เสมอ)
-  MAX_ROWS: 60000                                        // เพดานป้องกันไฟล์ผิดรูปแบบ
+  MAX_ROWS: 60000,                                       // เพดานป้องกันไฟล์ผิดรูปแบบ
+  LOCK_TRIES: 3, LOCK_WAIT_MS: 10000                     // withLock_: ลองใหม่แบบ backoff
 };
 
 /* =====================================================================
@@ -91,9 +102,10 @@ function fetchOverloadStudents_(termId) {
   var values = sh.getDataRange().getValues();
   var headRow = -1;
   for (var i = 0; i < Math.min(values.length, 5); i++) {                 // ไฟล์ต้นทางมีแถวชื่อรายงานก่อนหัวตาราง
-    if (values[i].map(stuLower_).indexOf('courseno') !== -1) { headRow = i; break; }
+    var low = values[i].map(stuLower_);
+    if (low.indexOf('courseno') !== -1 || low.indexOf('couresno') !== -1) { headRow = i; break; }   // ไฟล์ opencourse/coinstruc สะกด COURESNO
   }
-  if (headRow < 0) throw new Error('ไม่พบหัวตาราง COURSENO ในชีตรายชื่อนักศึกษา');
+  if (headRow < 0) throw new Error('ไม่พบหัวตาราง COURSENO/COURESNO ในชีตรายชื่อนักศึกษา');
   var head = values[headRow];
   var out = [];
   for (var r = headRow + 1; r < values.length; r++) {
@@ -131,20 +143,37 @@ function stuPick_(row, name) {
   return '';
 }
 
+/** กัน formula injection: ค่าที่ขึ้นต้นด้วย = + - @ (หรือ tab/CR) ใส่ ' นำหน้า */
+function stuGuard_(v) {
+  var s = stuStr_(v);
+  return /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+}
+/** ถอด ' ที่ stuGuard_ ใส่ไว้ตอนอ่านกลับ (ถ้า Sheets เก็บเครื่องหมายไว้จริง) */
+function stuUnguard_(v) {
+  var s = stuStr_(v);
+  return /^'[=+\-@\t\r]/.test(s) ? s.slice(1) : s;
+}
+function stuIsDeleted_(v) { return v === true || String(v).toUpperCase() === 'TRUE'; }
+
+/** รหัสชุดซิงก์ เช่น B20261201083000 (ใช้สร้าง Primary Key ของแถว) */
+function stuBatchId_(nowIso) { return 'B' + String(nowIso).replace(/[^0-9]/g, '').slice(0, 14); }
+
 /**
- * แปลงแถวต้นทางเป็นแถวของชีต Students
+ * แปลงแถวต้นทางเป็น object ตามชื่อหัวของชีต Students
  * @param {Object[]} sourceRows
  * @param {string} termId
  * @param {string} nowIso
- * @param {Object=} knownSectionKeys  set ของ "course|lec|lab" ที่มีในภาค (ใช้นับแถวกำพร้า) — ไม่ส่ง = ไม่ตรวจ
- * @return {{rows:Array[], invalid:number, duplicates:number, orphan:number, students:number, sections:number}}
+ * @param {Object=} knownSectionKeys  set ของ "course|lec|lab" ของภาค (ใช้นับแถวกำพร้า) — ไม่ส่ง = ไม่ตรวจ
+ * @param {string=} actor  อีเมลผู้สั่งซิงก์ (ค่าเริ่มต้น 'system')
+ * @return {{rows:Object[], invalid:number, duplicates:number, orphan:number, students:number, sections:number}}
  */
-function buildStudentRows_(sourceRows, termId, nowIso, knownSectionKeys) {
+function buildStudentRows_(sourceRows, termId, nowIso, knownSectionKeys, actor) {
   if (!termId) throw new Error('ต้องระบุ termId');
   if (sourceRows.length > STU.MAX_ROWS) throw new Error('จำนวนแถวนักศึกษาเกินเพดาน (' + STU.MAX_ROWS + ') ตรวจสอบไฟล์ต้นทาง');
+  var by = stuStr_(actor) || 'system', batch = stuBatchId_(nowIso);
   var seen = {}, rows = [], invalid = 0, duplicates = 0, orphan = 0, ids = {}, secs = {};
   sourceRows.forEach(function (s) {
-    var id = stuId_(stuPick_(s, 'ID')), course = stuCourse_(stuPick_(s, 'COURSENO'));
+    var id = stuId_(stuPick_(s, 'ID')), course = stuCourse_(stuPick_(s, 'COURESNO') || stuPick_(s, 'COURSENO'));
     var lec = stuSec_(stuPick_(s, 'SECLEC')), lab = stuSec_(stuPick_(s, 'SECLAB'));
     var first = stuStr_(stuPick_(s, 'NAME'));
     if (!id || !course || !lec || !lab || !first) { invalid++; return; }          // SNAME ว่างได้ (พบจริง 169 แถว) ชื่อ/รหัส/ตอนว่างไม่ได้
@@ -154,9 +183,15 @@ function buildStudentRows_(sourceRows, termId, nowIso, knownSectionKeys) {
     var sk = stuSectionKey_(course, lec, lab);
     if (knownSectionKeys && !knownSectionKeys[sk]) orphan++;
     ids[id] = true; secs[sk] = true;
-    rows.push([termId, id, first, stuStr_(stuPick_(s, 'SNAME')), course, lec, lab,
-               stuStr_(stuPick_(s, 'TYPE_REGIST')), stuStr_(stuPick_(s, 'MAJOR')),
-               stuStr_(stuPick_(s, 'FAC_ID')), stuStr_(stuPick_(s, 'FAC_NAME')), nowIso]);
+    rows.push({
+      studentRowId: 'STU-' + batch + '-' + ('00000' + (rows.length + 1)).slice(-5),   // PK ข้อความ ไม่ซ้ำข้ามรอบซิงก์
+      termId: termId, studentId: id,
+      firstName: stuGuard_(first), lastName: stuGuard_(stuPick_(s, 'SNAME')),
+      courseNo: course, secLec: lec, secLab: lab,
+      registType: stuStr_(stuPick_(s, 'TYPE_REGIST')), major: stuGuard_(stuPick_(s, 'MAJOR')),
+      facId: stuStr_(stuPick_(s, 'FAC_ID')), facName: stuGuard_(stuPick_(s, 'FAC_NAME')), pulledAt: nowIso,
+      Created_By: by, Created_At: nowIso, Updated_By: by, Updated_At: nowIso, Is_Deleted: ''
+    });
   });
   return { rows: rows, invalid: invalid, duplicates: duplicates, orphan: orphan,
            students: Object.keys(ids).length, sections: Object.keys(secs).length };
@@ -172,8 +207,19 @@ function canViewStudents_(user, sec) {
 }
 
 /* =====================================================================
- * ชีต Students / Audit
+ * ชีต Students / Audit_Log
  * ===================================================================== */
+
+/** withLock_ ตาม blueprint 5.1: ลองใหม่แบบ backoff, ปล่อย lock ใน finally เสมอ */
+function stuWithLock_(fn, waitMs) {
+  var lock = LockService.getScriptLock(), got = false;
+  for (var i = 0; i < STU.LOCK_TRIES && !got; i++) {
+    got = lock.tryLock(waitMs || STU.LOCK_WAIT_MS);
+    if (!got && i < STU.LOCK_TRIES - 1) Utilities.sleep(250 * Math.pow(2, i));
+  }
+  if (!got) throw new Error('ระบบกำลังประมวลผลอยู่ กรุณาลองใหม่อีกครั้งในอีกสักครู่');
+  try { return fn(); } finally { lock.releaseLock(); }
+}
 
 function stuSheet_(name, headers) {
   var ss = SpreadsheetApp.getActive();
@@ -182,56 +228,111 @@ function stuSheet_(name, headers) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, headers.length).setValues([headers]);
     sh.setFrozenRows(1);
-    if (name === STU.SHEET) sh.hideSheet && sh.hideSheet();             // ซ่อนชีตข้อมูลส่วนบุคคล และตั้งสิทธิ์แชร์ของสเปรดชีตให้เหมาะสม
+    if (name === STU.SHEET && sh.hideSheet) sh.hideSheet();       // ซ่อนชีตข้อมูลส่วนบุคคล และจำกัดสิทธิ์แชร์ของสเปรดชีต
   }
   return sh;
 }
 
-/** แทนที่ข้อมูลของ termId ทั้งภาคในธุรกรรมเดียว (ล็อกสคริปต์) แถวของภาคอื่นไม่ถูกแตะ */
-function replaceTermStudents_(termId, newRows) {
-  var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    var sh = stuSheet_(STU.SHEET, STU.HEADERS);
-    var width = STU.HEADERS.length;
-    var kept = [];
-    if (sh.getLastRow() > 1) {
-      kept = sh.getRange(2, 1, sh.getLastRow() - 1, width).getValues()
-        .filter(function (r) { return String(r[0]) !== String(termId); });
-    }
-    var all = kept.concat(newRows);
-    if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, width).clearContent();
-    if (all.length) {
-      var range = sh.getRange(2, 1, all.length, width);
-      range.setNumberFormat('@');                                       // ต้องตั้งเป็นข้อความก่อนเขียน ไม่งั้น 001 → 1
-      range.setValues(all);
-    }
-    return { kept: kept.length, written: newRows.length };
-  } finally {
-    lock.releaseLock();
-  }
+/** แผนที่ ชื่อหัว → ดัชนีคอลัมน์ (0-based) อ่านจากแถวหัวจริง ทนต่อการสลับ/แทรกคอลัมน์ */
+function stuHeaderMap_(sh) {
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], map = {};
+  head.forEach(function (h, i) { map[String(h)] = i; });
+  var missing = STU.HEADERS.filter(function (h) { return map[h] === undefined; });
+  if (missing.length) throw new Error('ชีต ' + STU.SHEET + ' หัวตารางไม่ครบ: ' + missing.join(', '));
+  return map;
 }
 
+function stuObjToRow_(obj, map, width) {
+  var row = new Array(width);
+  for (var i = 0; i < width; i++) row[i] = '';
+  Object.keys(obj).forEach(function (k) { if (map[k] !== undefined) row[map[k]] = obj[k]; });
+  return row;
+}
+
+function stuRowToObj_(row, map) {
+  var o = {};
+  Object.keys(map).forEach(function (k) { o[k] = row[map[k]]; });
+  return o;
+}
+
+/**
+ * แทนที่ข้อมูลของ termId ทั้งภาคแบบ soft delete: แถว active เดิมของภาคนั้นถูกติด Is_Deleted=TRUE
+ * แล้วเพิ่มแถวชุดใหม่ ภาคอื่นไม่ถูกแตะ (ทั้งหมดอยู่ใน lock เดียว)
+ */
+function replaceTermStudents_(termId, newRows, actor, nowIso) {
+  return stuWithLock_(function () {
+    var sh = stuSheet_(STU.SHEET, STU.HEADERS), map = stuHeaderMap_(sh), width = sh.getLastColumn();
+    var by = stuStr_(actor) || 'system', at = nowIso || new Date().toISOString();
+    var softDeleted = 0, last = sh.getLastRow();
+    if (last > 1) {
+      var data = sh.getRange(2, 1, last - 1, width).getValues();
+      data.forEach(function (r) {
+        if (String(r[map.termId]) === String(termId) && !stuIsDeleted_(r[map.Is_Deleted])) {
+          r[map.Is_Deleted] = 'TRUE'; r[map.Updated_By] = by; r[map.Updated_At] = at; softDeleted++;
+        }
+      });
+      if (softDeleted) sh.getRange(2, 1, data.length, width).setValues(data);
+    }
+    if (newRows.length) {
+      var start = sh.getLastRow() + 1;
+      STU.TEXT_COLS.forEach(function (c) { sh.getRange(start, map[c] + 1, newRows.length, 1).setNumberFormat('@'); });   // ต้องตั้งเป็นข้อความก่อนเขียน ไม่งั้น 001 → 1
+      sh.getRange(start, 1, newRows.length, width).setValues(newRows.map(function (o) { return stuObjToRow_(o, map, width); }));
+    }
+    return { softDeleted: softDeleted, written: newRows.length };
+  });
+}
+
+/** อ่านนักศึกษาของตอน (ไม่รวมแถวที่ soft delete) — คืน object ตามชื่อหัว */
 function readSectionStudents_(termId, sec) {
   var sh = SpreadsheetApp.getActive().getSheetByName(STU.SHEET);
   if (!sh || sh.getLastRow() < 2) return [];
-  var width = STU.HEADERS.length;
-  var data = sh.getRange(2, 1, sh.getLastRow() - 1, width).getValues();
-  var out = [];
+  var map = stuHeaderMap_(sh), data = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues(), out = [];
   for (var i = 0; i < data.length; i++) {
     var r = data[i];
-    if (String(r[0]) === String(termId) && stuCourse_(r[4]) === sec.courseNo &&
-        stuSec_(r[5]) === sec.secLec && stuSec_(r[6]) === sec.secLab) out.push(r);
+    if (String(r[map.termId]) === String(termId) && !stuIsDeleted_(r[map.Is_Deleted]) &&
+        stuCourse_(r[map.courseNo]) === sec.courseNo && stuSec_(r[map.secLec]) === sec.secLec &&
+        stuSec_(r[map.secLab]) === sec.secLab) out.push(stuRowToObj_(r, map));
   }
   return out;
 }
 
-/** บันทึกใคร/ตอนไหน/กี่คน/ผลลัพธ์ — ไม่มีชื่อหรือรหัสนักศึกษา */
-function auditStudentView_(user, termId, sectionKey, count, result) {
+/**
+ * ล้างแถวที่ soft delete เกิน N วันออกจริง (PII retention) — เรียกด้วยมือโดยแอดมินเท่านั้น
+ * ชื่อลงท้ายด้วย _ จึงไม่ถูกเรียกจากหน้าเว็บ (ไม่ต้องใส่ใน whitelist ของ apiCall)
+ */
+function purgeDeletedStudents_(olderThanDays, actor) {
+  return stuWithLock_(function () {
+    var sh = SpreadsheetApp.getActive().getSheetByName(STU.SHEET);
+    if (!sh || sh.getLastRow() < 2) return { purged: 0 };
+    var map = stuHeaderMap_(sh), width = sh.getLastColumn(), cutoff = Date.now() - Math.max(0, +olderThanDays || 0) * 86400000;
+    var data = sh.getRange(2, 1, sh.getLastRow() - 1, width).getValues();
+    var keep = data.filter(function (r) {
+      if (!stuIsDeleted_(r[map.Is_Deleted])) return true;
+      var t = new Date(r[map.Updated_At]).getTime();
+      return isNaN(t) || t > cutoff;
+    });
+    var purged = data.length - keep.length;
+    if (purged) {
+      sh.getRange(2, 1, data.length, width).clearContent();
+      if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
+      auditLog_({ email: stuStr_(actor) || 'system' }, 'students_purged', STU.SHEET, '-', 'rows=' + purged);
+    }
+    return { purged: purged };
+  });
+}
+
+/* =====================================================================
+ * Audit_Log (ชีตกลางตาม blueprint) — ไม่เก็บชื่อ/รหัสนักศึกษา
+ * ADAPT: ถ้า e-exam มีฟังก์ชัน audit กลางอยู่แล้ว ให้เปลี่ยนตัวนี้ไปเรียกของเดิม
+ * ===================================================================== */
+function auditLog_(user, action, entity, entityId, detail) {
   try {
-    stuSheet_(STU.AUDIT_SHEET, STU.AUDIT_HEADERS)
-      .appendRow([new Date().toISOString(), user.email, termId, sectionKey, count, result]);
-  } catch (e) { /* audit ล้มเหลวต้องไม่ทำให้การใช้งานหลักล้ม แต่ไม่ควรเงียบเกินไป */
+    stuWithLock_(function () {
+      var id = 'LOG-' + new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14) + ('0000' + Math.floor(Math.random() * 65536).toString(16)).slice(-4);
+      stuSheet_(STU.AUDIT_SHEET, STU.AUDIT_HEADERS)
+        .appendRow([id, new Date().toISOString(), user && user.email || 'system', action, entity, entityId, detail]);
+    }, 5000);
+  } catch (e) { /* audit ล้มเหลวต้องไม่ทำให้งานหลักล้ม แต่ต้องมีร่องรอย */
     console.error('audit failed: ' + e.message);
   }
 }
@@ -255,26 +356,26 @@ function getSectionStudents(token, sectionKey) {
 
   var sec = getSectionByKey_(session.sessionId, key);
   if (!sec) {
-    auditStudentView_(user, session.termId, key, 0, 'not_found');
+    auditLog_(user, 'student_list_not_found', 'Section', key, 'term=' + session.termId);
     throw new Error('ไม่พบวิชา–ตอนนี้ในรอบสอบที่เปิดอยู่');
   }
   if (!canViewStudents_(user, sec)) {
-    auditStudentView_(user, session.termId, key, 0, 'denied');
+    auditLog_(user, 'student_list_denied', 'Section', key, 'term=' + session.termId);
     throw new Error('ไม่มีสิทธิ์ดูรายชื่อนักศึกษา');
   }
 
   var rows = readSectionStudents_(session.termId, sec);
-  auditStudentView_(user, session.termId, key, rows.length, 'ok');
+  auditLog_(user, 'student_list_view', 'Section', key, 'term=' + session.termId + ';count=' + rows.length);
 
   return rows
-    .sort(function (a, b) { return String(a[1]) < String(b[1]) ? -1 : String(a[1]) > String(b[1]) ? 1 : 0; })
-    .map(function (r) {
+    .sort(function (a, b) { return String(a.studentId) < String(b.studentId) ? -1 : String(a.studentId) > String(b.studentId) ? 1 : 0; })
+    .map(function (r) {                                                   // DTO: เฉพาะฟิลด์ที่หน้าจอใช้ (ไม่ส่ง PK/Created_*/pulledAt)
       return {
-        studentId: String(r[1]),
-        name: (stuStr_(r[2]) + ' ' + stuStr_(r[3])).trim(),
-        major: stuStr_(r[8]),
-        facName: stuStr_(r[10]),
-        registType: stuStr_(r[7])
+        studentId: String(r.studentId),
+        name: (stuUnguard_(r.firstName) + ' ' + stuUnguard_(r.lastName)).trim(),
+        major: stuUnguard_(r.major),
+        facName: stuUnguard_(r.facName),
+        registType: stuStr_(r.registType)
       };
     });
 }
@@ -286,23 +387,28 @@ function getSectionStudents(token, sectionKey) {
 /**
  * @param {string} termId
  * @param {Object=} knownSectionKeys  set ของ "course|lec|lab" ของภาคนี้ (จากชีตวิชา–ตอนที่เพิ่งซิงก์)
- * @return {{studentRows:number, studentCount:number, sectionsWithStudents:number, orphanStudentRows:number, invalidRows:number, duplicateRows:number}}
+ * @param {string=} actorEmail        ผู้กดซิงก์ (ลง Created_By/Updated_By และ Audit_Log)
+ * @return {{studentRows:number, studentCount:number, sectionsWithStudents:number, orphanStudentRows:number, invalidRows:number, duplicateRows:number, replacedRows:number}}
  *         ไม่มีชื่อ/รหัสนักศึกษา จึงเก็บลง import log ได้
  */
-function etlPullStudents_(termId, knownSectionKeys) {
+function etlPullStudents_(termId, knownSectionKeys, actorEmail) {
   var src = fetchOverloadStudents_(termId);
-  var built = buildStudentRows_(src, termId, new Date().toISOString(), knownSectionKeys);
+  var nowIso = new Date().toISOString();
+  var built = buildStudentRows_(src, termId, nowIso, knownSectionKeys, actorEmail);
   if (!built.rows.length) throw new Error('ไม่พบข้อมูลนักศึกษาของภาค ' + termId + ' ในต้นทาง ไม่แทนที่ข้อมูลเดิม');
-  replaceTermStudents_(termId, built.rows);                             // เขียนสำเร็จเท่านั้นจึงแทนที่ (ข้อผิดพลาดก่อนหน้านี้ไม่ทำให้ข้อมูลเดิมหาย)
-  return { studentRows: built.rows.length, studentCount: built.students, sectionsWithStudents: built.sections,
-           orphanStudentRows: built.orphan, invalidRows: built.invalid, duplicateRows: built.duplicates };
+  var w = replaceTermStudents_(termId, built.rows, actorEmail, nowIso);   // เขียนสำเร็จเท่านั้นจึง soft delete ชุดเดิม (ผิดพลาดกลางทางข้อมูลเดิมไม่หาย)
+  var result = { studentRows: built.rows.length, studentCount: built.students, sectionsWithStudents: built.sections,
+                 orphanStudentRows: built.orphan, invalidRows: built.invalid, duplicateRows: built.duplicates, replacedRows: w.softDeleted };
+  auditLog_({ email: stuStr_(actorEmail) || 'system' }, 'students_synced', 'Term', termId,
+            'rows=' + result.studentRows + ';students=' + result.studentCount + ';replaced=' + result.replacedRows);
+  return result;
 }
 
 /* ตัวอย่างการเรียกใน triggerEtlPull เดิม (หลังเขียนวิชา–ตอนเสร็จ):
  *
  *   var known = {};
  *   sectionsOfTerm.forEach(function (s) { known[stuSectionKey_(s.courseNo, s.secLec, s.secLab)] = true; });
- *   var stu = etlPullStudents_(termId, known);
+ *   var stu = etlPullStudents_(termId, known, user.email);
  *   result.studentRows = stu.studentRows;  result.studentCount = stu.studentCount;
  *   result.sectionsWithStudents = stu.sectionsWithStudents;  result.orphanStudentRows = stu.orphanStudentRows;
  *
