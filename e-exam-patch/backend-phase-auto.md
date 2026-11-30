@@ -167,21 +167,19 @@ return {
 ```
 บันทึกตัวเลขเหล่านี้ลง import log ด้วย (หน้า “ซิงก์ล่าสุด” อ่านจาก log) **ห้ามบันทึกชื่อ/รหัสนักศึกษาลง log**
 
-### API ใหม่: `getSectionStudents(sectionKey)`
+### API ใหม่: `getSectionStudents(token, sectionKey)` — โค้ดเต็มอยู่ที่ `backend-student-list.gs`
 
-```js
-function getSectionStudents(token, sectionKey) {
-  var user = requireUser_(token);
-  var sec  = getSection_(sectionKey);                 // ตอนของรอบที่ active
-  if (!(isAdmin_(user) || isInstructorOfSection_(user, sec))) throw new Error('ไม่มีสิทธิ์ดูรายชื่อนักศึกษา');
-  var rows = studentsOf_(sec).sort(byStudentId_);
-  auditLog_(user, 'view_students', sectionKey, rows.length);   // เก็บแค่ใคร/ตอนไหน/กี่คน
-  return rows.map(function (r) { return { studentId: r.studentId, name: (r.firstName + ' ' + (r.lastName || '')).trim(), major: r.major, facName: r.facName, registType: r.registType }; });
-}
-```
-- สิทธิ์: แอดมิน และผู้สอนของตอนนั้น (รวมผู้สอนร่วม) เท่านั้น ผู้ใช้อื่นต้องไม่เห็น
-- ไม่ฝังรายชื่อนักศึกษาลงใน payload ของรายการตอน (`listSections`) ให้ดึงเมื่อเปิดหน้ารายชื่อเท่านั้น
-- ข้อมูลส่วนบุคคล: จำกัดสิทธิ์ตามข้างต้น ไม่ใส่ในอีเมลแจ้งเตือน ไม่ใส่ใน URL/query string และลบข้อมูลเมื่อสิ้นสุดภาคตามนโยบายของคณะ
+ไฟล์นั้นมีทั้งหมดนี้ (Apps Script V8): ชีต `Students` + `Audit_StudentView`, `etlPullStudents_` (เรียกจาก `triggerEtlPull`),
+`replaceTermStudents_` (แทนทั้งภาคใน LockService และตั้งคอลัมน์เป็นข้อความกันเลข 0 นำหน้าหาย),
+`getSectionStudents`, `canViewStudents_` และ audit log ที่ไม่มีข้อมูลส่วนบุคคล
+จุดเชื่อมกับระบบเดิม 4 จุดอยู่ในบล็อก ADAPTERS ที่หัวไฟล์: `requireUser_`, `getActiveSession_`, `getSectionByKey_`, `fetchOverloadStudents_`
+ทดสอบด้วย `node backend-student-list.test.js` (8 กรณี: สิทธิ์ผู้สอน/ผู้สอนร่วม/แอดมิน, ผู้อื่นถูกปฏิเสธ, ไม่มี token, audit ไม่รั่วข้อมูล,
+แทนเฉพาะภาคเดียว, ต้นทางว่างต้องไม่ลบข้อมูลเดิม, normalize ตอน/รหัสวิชา, สกุลว่าง)
+
+หลักการที่บังคับในโค้ด
+- สิทธิ์: `ALLOWED_ROLES` (ค่าเริ่มต้น `admin`) + ผู้สอนทุกคนของตอน (รวมผู้สอนร่วม) + ผู้รับผิดชอบ; นอกนั้นโยน “ไม่มีสิทธิ์ดูรายชื่อนักศึกษา”
+- ไม่ฝังรายชื่อใน `listSections`, ไม่ใช้ CacheService เก็บรายชื่อ, ไม่เขียนชื่อ/รหัสลง log
+- ชีต `Students` ซ่อนไว้ ต้องจำกัดสิทธิ์แชร์สเปรดชีตเท่าที่จำเป็น (ใครเปิดไฟล์ได้ก็เห็นชื่อ นศ. ถ้าไม่ได้จำกัด)
 
 ### งานฝั่งหน้าบ้านที่ตามมา (ยังไม่ได้ทำ)
 หน้ารายชื่อนักศึกษาต่อตอนที่เรียก `getSectionStudents` (รอเลือกตำแหน่งปุ่ม เช่น ในหน้ารายละเอียดของแต่ละตอน)
