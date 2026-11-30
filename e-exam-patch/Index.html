@@ -2312,6 +2312,7 @@ function statusLabel(s) {
     }
     return '<p class="muted" style="margin:0 0 12px">เวลาเหล่านี้ถูกบังคับใช้จริง — เลยกำหนดแล้วอาจารย์จะบันทึกไม่ได้ ' +
       'ขยายเวลาได้ที่นี่โดยไม่ต้องแก้โค้ด เว้นว่างไว้ = ไม่กำหนดเวลาปิด</p>' +
+      '<p class="muted" style="margin:0 0 8px">เวลาที่กรอกคือเวลาประเทศไทย (UTC+7) ระบบแปลงเป็นเวลาสากล (UTC) ก่อนบันทึก</p>' +
       '<label style="display:flex;gap:8px;align-items:center;margin:0 0 12px"><input type="checkbox" id="dl-auto"' + (auto ? ' checked' : '') + ' style="width:auto;min-height:0;margin:0"> ' +
       'สลับช่วงอัตโนมัติตามวันที่ (หลังปิดรับเลือกวัน/เวลา ระบบเข้าช่วงส่งข้อสอบอย่างเดียวเอง)</label>' + timeline +
       '<div class="field-grid">' +
@@ -2350,6 +2351,7 @@ function statusLabel(s) {
     var autoBox = document.getElementById('dl-auto');
     var auto = !!(autoBox && autoBox.checked);
     var payload = { closeAt: close ? close.value : '', filesCloseAt: files ? files.value : '', phaseMode: auto ? 'auto' : 'manual' };
+    var sendPayload = function () { return { closeAt: localInputToUtcIso_(payload.closeAt), filesCloseAt: localInputToUtcIso_(payload.filesCloseAt), phaseMode: payload.phaseMode }; };
     if (auto) {
       if (!payload.closeAt || !payload.filesCloseAt) { setMsg('deadline-msg', 'โหมดสลับช่วงอัตโนมัติต้องระบุทั้งวันปิดรับเลือกวัน/เวลา และวันปิดรับข้อสอบ'); return; }
       if (new Date(payload.filesCloseAt).getTime() <= new Date(payload.closeAt).getTime()) { setMsg('deadline-msg', 'วันปิดรับข้อสอบต้องอยู่หลังวันปิดรับเลือกวัน/เวลา'); return; }
@@ -2359,7 +2361,7 @@ function statusLabel(s) {
       ? 'ช่วงที่ 1 (เลือกวัน/เวลา + ส่งข้อสอบ) ถึง ' + payload.closeAt.replace('T', ' ') + '\nช่วงที่ 2 (ส่งข้อสอบอย่างเดียว) ถึง ' + payload.filesCloseAt.replace('T', ' ') + '\n\nระบบจะสลับช่วงเองตามวันที่นี้ ยืนยันหรือไม่?'
       : 'โหมดกดสลับเอง — ช่วงที่กำลังเปิดอยู่จะปิดรับ ' + ((String(ctx.phase || 'collect') === 'files' ? payload.filesCloseAt : payload.closeAt) || 'ไม่กำหนด').replace('T', ' ') + '\n\nยืนยันหรือไม่?';
     if (!window.confirm(warn)) return;
-    api('updateSessionDeadlines', payload).then(function (res) {
+    api('updateSessionDeadlines', sendPayload()).then(function (res) {
       setMsg('deadline-msg', res.message || 'บันทึกแล้ว', 'ok');
       refreshActiveSessionContext();
       invalidateCache();
@@ -2371,16 +2373,30 @@ function statusLabel(s) {
 
   /** ค่าเริ่มต้นของช่อง datetime-local จากค่า ISO ที่เซิร์ฟเวอร์ส่งมา */
   function datetimeLocalValue_(iso) {
-    if (!iso) return '';
-    var d = new Date(iso);
-    if (isNaN(d.getTime())) return '';
-    var pad = function (n) { return ('0' + n).slice(-2); };
-    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    // แสดงค่าที่เก็บไว้ (เวลาสากล) เป็นเวลานาฬิกาของ DISPLAY_TZ_ เสมอ ไม่ขึ้นกับเขตเวลาของเบราว์เซอร์
+    var p = bangkokParts_(iso);
+    if (!p || !p.hh) return '';
+    return p.y + '-' + p.m + '-' + p.d + 'T' + p.hh + ':' + p.mm;
+  }
+
+  /** "2026-12-11T23:59" (เวลานาฬิกาของ DISPLAY_TZ_) -> เวลาสากล ISO "2026-12-11T16:59:00.000Z" */
+  function localInputToUtcIso_(v) {
+    var m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    if (!m) return '';
+    var wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+    var guess = wall;
+    for (var i = 0; i < 2; i++) {
+      var q = bangkokParts_(new Date(guess));
+      var shown = Date.UTC(+q.y, +q.m - 1, +q.d, +q.hh, +q.mm);
+      guess += wall - shown;
+    }
+    return new Date(guess).toISOString();
   }
 
   function doSetExamPhase(phase) {
     var input = document.getElementById('fr-close');
     var closeAt = input ? input.value : '';
+    var closeAtUtc = localInputToUtcIso_(closeAt);
     var opening = phase === 'files';
     var info = state.fileRound || {};
     if (opening && !closeAt) { setMsg('file-round-msg', 'กรุณาระบุวันเวลาปิดรับไฟล์ข้อสอบก่อน'); return; }
@@ -2389,7 +2405,7 @@ function statusLabel(s) {
         'อีก ' + (info.blockedSections || 0) + ' ตอนจะถูกปิดไว้ และวันเวลาสอบจะเปลี่ยนไม่ได้ทุกตอน\n\nยืนยันหรือไม่?'
       : 'ปิดรอบที่ 2 และกลับไปให้แก้ไขได้ทุกวิชาตามปกติ ยืนยันหรือไม่?';
     if (!window.confirm(message)) return;
-    api('setExamPhase', phase, closeAt).then(function (res) {
+    api('setExamPhase', phase, closeAtUtc).then(function (res) {
       state.sessionMessage = res.message || 'อัปเดตรอบเรียบร้อย';
       refreshActiveSessionContext();
       invalidateCache();
@@ -2417,6 +2433,7 @@ function statusLabel(s) {
         '<div><label>ช่วงที่ 1 · ปิดรับเลือกวัน/เวลาสอบ</label><input type="datetime-local" id="es-close"></div>' +
         '<div><label>ช่วงที่ 2 · ปิดรับข้อสอบ</label><input type="datetime-local" id="es-files-close"></div></div>' +
         '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="es-auto" checked style="width:auto;min-height:0;margin:0"> สลับช่วงอัตโนมัติตามวันที่ (ช่วงที่ 1 ทำได้ทั้งเลือกวัน/เวลาและส่งข้อสอบ ช่วงที่ 2 ส่งข้อสอบอย่างเดียว)</label>' +
+        '<p class="muted" style="margin:8px 0 0">เวลาที่กรอกคือเวลาประเทศไทย (UTC+7) ระบบแปลงเป็นเวลาสากล (UTC) ก่อนบันทึก</p>' +
         '<div class="wizard-note" id="es-sync-status">กำลังตรวจสถานะข้อมูล...</div>' +
         '<div class="row" style="margin-top:14px">' +
         '<button class="btn-secondary" id="btn-session-sync" style="width:auto" onclick="syncSelectedTerm()">ซิงก์ข้อมูลภาคนี้</button>' +
@@ -2714,7 +2731,8 @@ function statusLabel(s) {
     }
     var button = document.getElementById('btn-create-session');
     if (button) { button.disabled = true; button.innerHTML = '<span class="spinner"></span>กำลังสร้างรอบ...'; }
-    api('createExamSession', payload).then(function (r) {
+    var sendCreate = Object.assign({}, payload, { openAt: localInputToUtcIso_(payload.openAt), closeAt: localInputToUtcIso_(payload.closeAt), filesCloseAt: localInputToUtcIso_(payload.filesCloseAt) });
+    api('createExamSession', sendCreate).then(function (r) {
       refreshActiveSessionContext();
       state.sessionMessage = 'สร้างและเปิดใช้งาน ' + r.sessionId + ' แล้ว';
       rerenderIfActive('sessions', renderSessions);

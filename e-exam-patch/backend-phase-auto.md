@@ -12,7 +12,7 @@
 | ช่วงที่ 2 | `closeAt` → `filesCloseAt` | 12 ธ.ค. → 29 ธ.ค. 69 23:59 | ส่งข้อสอบอย่างเดียว (วัน/เวลาถูกล็อก) |
 | ปิด | หลัง `filesCloseAt` | 30 ธ.ค. 69 เป็นต้นไป | บันทึกไม่ได้ |
 
-เวลาจาก `datetime-local` ไม่มี timezone ให้ backend ตีความเป็น **Asia/Bangkok** เสมอ
+หน้าบ้านรับเวลานาฬิกาไทย (UTC+7) จากแอดมินแล้ว **แปลงเป็นเวลาสากล (UTC, ISO 8601 ลงท้าย `Z`) ก่อนส่ง** backend เก็บและเทียบเป็น UTC ล้วน ไม่ต้องตีความ timezone เอง
 
 ## 1) ชีตรอบสอบ (Sessions): เพิ่มคอลัมน์เดียว
 
@@ -35,12 +35,12 @@ function computePhase_(session, nowMs) {
   return 'collect';
 }
 
-/** วันเวลาจาก datetime-local ("2026-12-11T23:59") ตีความเป็นเวลาไทย */
-function parseBangkokLocal_(v) {
+/** รับ ISO 8601 (UTC) จากหน้าบ้าน ตรวจรูปแบบแล้วเก็บเป็น UTC */
+function parseInstant_(v) {
   if (!v) return '';
-  var m = String(v).match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
-  if (!m) throw new Error('รูปแบบวันเวลาไม่ถูกต้อง');
-  return new Date(m[1] + 'T' + m[2] + ':00+07:00').toISOString();
+  var d = new Date(v);
+  if (isNaN(d.getTime())) throw new Error('รูปแบบวันเวลาไม่ถูกต้อง');
+  return d.toISOString();
 }
 ```
 
@@ -59,7 +59,7 @@ session.serverNow = Date.now();                       // หน้าบ้า�
 ```js
 function applyDeadlines_(row, p) {
   var mode = p.phaseMode === 'auto' ? 'auto' : 'manual';
-  var close = parseBangkokLocal_(p.closeAt), files = parseBangkokLocal_(p.filesCloseAt);
+  var close = parseInstant_(p.closeAt), files = parseInstant_(p.filesCloseAt);
   if (mode === 'auto') {
     if (!close || !files) throw new Error('โหมดอัตโนมัติต้องระบุทั้ง closeAt และ filesCloseAt');
     if (new Date(files) <= new Date(close)) throw new Error('filesCloseAt ต้องอยู่หลัง closeAt');
@@ -99,8 +99,15 @@ function assertWritable_(session, kind /* 'schedule' | 'file' */) {
 
 ## 7) ข้อควรตัดสินใจก่อนใช้งานจริง
 
-1. **ตอนที่ไม่ได้เลือกวัน/เวลาภายใน 11 ธ.ค.** ใน opencourse 2/2569 มีเพียง 51 จาก 167 แถวที่มี `MID_DAY` ส่วนที่เหลือ
-   ถ้าไม่ได้เลือกในช่วงที่ 1 พฤติกรรมเดิมของช่วงที่ 2 จะปิดตอนนั้นไว้ ต้องเลือกว่าจะให้ admin จัดให้ หรือเปิดช่องทางอื่น
+1. **ตอนที่ยังไม่มีวัน/เวลาสอบ** (opencourse 2/2569 มี `MID_DAY` 51 จาก 167 แถว) ให้อาจารย์เลือกเองในช่วงที่ 1 (1–11 ธ.ค.)
+   แล้วส่งข้อสอบต่อได้ทันทีจนถึง 29 ธ.ค. ไม่ต้องรอ admin `phaseEditable` ของช่วงที่ 2 ต้องนับตอนที่อาจารย์เลือกวันไว้แล้วด้วย
+   (ไม่ใช่เฉพาะวันจาก opencourse) ส่วนตอนที่ไม่เลือกภายใน 11 ธ.ค. จะถูกจัดเป็น “ไม่อยู่ในช่วงนี้” ตามกลไกเดิม
 2. **ผู้สอนร่วม (`coinstruc`)**: ยังไม่มีตัวนำเข้า ถ้าต้องการ ให้เพิ่ม `importCoInstructors(csv)` ที่อ่าน
    `COURESNO, SECLEC, SECLAB, LECTURER` แล้วเพิ่มผู้สอนให้ตอนนั้น (131202/131206 เซค 701 มี 2 คน → รอผู้รับผิดชอบกดยืนยัน)
-3. **ตั้งค่า 2/69**: closeAt = `2026-12-11T23:59`, filesCloseAt = `2026-12-29T23:59`, openAt = `2026-12-01T00:00`
+3. **ตั้งค่า 2/69** (กรอกในหน้า Admin เป็นเวลาไทย ระบบเก็บเป็นเวลาสากล)
+
+| ฟิลด์ | เวลาไทย (UTC+7) | เวลาสากล (UTC) |
+|---|---|---|
+| openAt | 1 ธ.ค. 2026 00:00 | 2026-11-30T17:00:00Z |
+| closeAt | 11 ธ.ค. 2026 23:59 | 2026-12-11T16:59:00Z |
+| filesCloseAt | 29 ธ.ค. 2026 23:59 | 2026-12-29T16:59:00Z |
