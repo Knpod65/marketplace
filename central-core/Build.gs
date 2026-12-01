@@ -29,8 +29,9 @@ function buildTerms(src) {
     out.push({ academic_year: String(t.academicYear), semester: String(t.semester), starts_on: '', ends_on: '',
       status: status || 'active', source_term_id: termId });
   }
-  src.Courses_Import.forEach(function (r) { add(r.Session_ID); });
-  src.Exam_Sessions.forEach(function (r) { add(r.Term_ID || (parseRoundId(r.Session_ID) || {}).termId); });
+  src.Courses_Import.forEach(function (r) { add(coerceTermText(r.Session_ID)); });
+  src.Manual_Sections.forEach(function (r) { add(coerceTermText(r.Term_ID) || (parseRoundId(r.Session_ID) || {}).termId); });
+  src.Exam_Sessions.forEach(function (r) { add(coerceTermText(r.Term_ID) || (parseRoundId(r.Session_ID) || {}).termId); });
   return out;
 }
 
@@ -55,7 +56,7 @@ function buildSections(src, ctx) {
   var out = [], rejected = [];
   function add(r, isManual) {
     // Courses_Import.Session_ID = ภาค ('2/2569') ส่วน Manual_Sections.Session_ID = รหัสรอบ ('2/2569-MID') ให้ใช้ Term_ID ก่อน
-    var termText = normalizeText(r.Term_ID) || normalizeText(r.Session_ID);
+    var termText = coerceTermText(r.Term_ID) || normalizeText(r.Session_ID);
     var rd = parseRoundId(termText); if (rd) termText = rd.termId;
     var term = parseTermId(termText);
     var code = normalizeText(r.Course_Code);

@@ -120,6 +120,22 @@ function parseTermId(value) {
   return m ? { semester: Number(m[1]), academicYear: Number(m[2]) } : null;
 }
 
+/**
+ * Google Sheets แปลงข้อความ '1/2569' เป็นวันที่ (ม.ค. 2569) เมื่อมีคนพิมพ์เอง — e-EXAM มี normalizeTermId_ แก้ไว้
+ * ตอนอ่านเรามักได้ 'yyyy-MM-dd' ที่เลื่อนเป็นวันสุดท้ายของเดือนก่อน (เช่น 2568-12-31) จึงปัดวันที่ >= 16 ไปเดือนถัดไป
+ * คืน 'M/yyyy' ถ้าเป็นภาคที่ถูกต้อง ไม่เช่นนั้นคืนข้อความเดิม
+ */
+function coerceTermText(value) {
+  var text = String(value === null || value === undefined ? '' : value).trim();
+  if (parseTermId(text)) return text;
+  var m = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return text;
+  var y = Number(m[1]), mo = Number(m[2]);
+  if (Number(m[3]) >= 16) { mo += 1; if (mo > 12) { mo = 1; y += 1; } }
+  var t = mo + '/' + y;
+  return parseTermId(t) ? t : text;
+}
+
 /** "2/2569-MID" -> {termId:'2/2569', roundType:'MID', code:'2569-2-MID'} */
 function parseRoundId(value) {
   var m = String(value || '').trim().match(/^([1-3]\/\d{4})-(MID|FINAL)$/i);
@@ -296,7 +312,7 @@ function planUpsert(existing, incoming, opts) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     newUlid: newUlid, normalizeSectionPart: normalizeSectionPart, normalizeEmail: normalizeEmail,
-    normalizeText: normalizeText, parseTermId: parseTermId, parseRoundId: parseRoundId,
+    normalizeText: normalizeText, parseTermId: parseTermId, coerceTermText: coerceTermText, parseRoundId: parseRoundId,
     coreSectionKey: coreSectionKey, legacySectionKey: legacySectionKey, parseLegacySectionKey: parseLegacySectionKey, canonicalLegacyKey: canonicalLegacyKey, parseDisplayDate: parseDisplayDate,
     neutralizeFormula: neutralizeFormula, cellToText: cellToText, textToCell: textToCell,
     missingHeaders: missingHeaders, rowKey: rowKey, planUpsert: planUpsert
@@ -335,8 +351,9 @@ function buildTerms(src) {
     out.push({ academic_year: String(t.academicYear), semester: String(t.semester), starts_on: '', ends_on: '',
       status: status || 'active', source_term_id: termId });
   }
-  src.Courses_Import.forEach(function (r) { add(r.Session_ID); });
-  src.Exam_Sessions.forEach(function (r) { add(r.Term_ID || (parseRoundId(r.Session_ID) || {}).termId); });
+  src.Courses_Import.forEach(function (r) { add(coerceTermText(r.Session_ID)); });
+  src.Manual_Sections.forEach(function (r) { add(coerceTermText(r.Term_ID) || (parseRoundId(r.Session_ID) || {}).termId); });
+  src.Exam_Sessions.forEach(function (r) { add(coerceTermText(r.Term_ID) || (parseRoundId(r.Session_ID) || {}).termId); });
   return out;
 }
 
@@ -361,7 +378,7 @@ function buildSections(src, ctx) {
   var out = [], rejected = [];
   function add(r, isManual) {
     // Courses_Import.Session_ID = ภาค ('2/2569') ส่วน Manual_Sections.Session_ID = รหัสรอบ ('2/2569-MID') ให้ใช้ Term_ID ก่อน
-    var termText = normalizeText(r.Term_ID) || normalizeText(r.Session_ID);
+    var termText = coerceTermText(r.Term_ID) || normalizeText(r.Session_ID);
     var rd = parseRoundId(termText); if (rd) termText = rd.termId;
     var term = parseTermId(termText);
     var code = normalizeText(r.Course_Code);

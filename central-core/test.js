@@ -4,7 +4,7 @@ const vm = require('vm'), fs = require('fs'), path = require('path'), assert = r
 const ctx = { console, JSON, Date, Math };
 vm.createContext(ctx);
 ['Schema.gs', 'Transform.gs', 'Build.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
-const R = vm.runInContext('({canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
+const R = vm.runInContext('({coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
 const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 
@@ -158,5 +158,13 @@ t('เฟสของรอบ: auto คำนวณจากเวลา, manua
   assert.strictEqual(run('2026-12-20T00:00:00.000Z', 'auto').phase, 'files');
   assert.strictEqual(run('2027-01-05T00:00:00.000Z', 'auto').phase, 'closed');
   const m = run('2027-01-05T00:00:00.000Z', 'files'); assert.strictEqual(m.phase, 'files'); assert.strictEqual(m.phase_mode, 'manual');
+});
+t('Term_ID ที่ Sheets แปลงเป็นวันที่ (1/2569 -> 2568-12-31) กลับเป็นภาคได้', () => {
+  assert.strictEqual(R.coerceTermText('2568-12-31'), '1/2569'); assert.strictEqual(R.coerceTermText('2569-01-01'), '1/2569');
+  assert.strictEqual(R.coerceTermText('2/2569'), '2/2569')
+  assert.strictEqual(R.coerceTermText('2568-07-31'), '2568-07-31', 'เดือน 8 ไม่ใช่ภาคที่ถูกต้อง คืนค่าเดิม');
+  const s2 = mkSrc(); s2.Manual_Sections[0].Term_ID = '2568-12-31'; s2.Manual_Sections[0].Session_ID = '1/2569-FINAL';
+  const c2 = {}; const rep2 = R.syncCore(mkIo(s2, c2), { dryRun: false });
+  assert.ok(c2.sections.some(x => x.section_key === '2569-1:900303:onsite:000'), 'ตอนที่เพิ่มเองต้องเข้าภาค 1/2569');
 });
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');
