@@ -10,9 +10,10 @@
 | `Schema.gs` | นิยามตาราง/คอลัมน์ Core (ต้องตรง dictionary) |
 | `Transform.gs` | ฟังก์ชันล้วน: ULID, คีย์ตอน, กันสูตรแฝง, แปลงวัน/เวลา, `planUpsert` (+ การ์ดกันล้างข้อมูล) |
 | `Build.gs` | แปลงแถวต้นทาง → แถว Core ตามตาราง |
+| `Reconcile.gs` | Phase 2: `reconcileCore` (ฟังก์ชันล้วน) ตรวจเทียบ Core กับต้นทางจาก "ข้อความที่แสดงในชีต" |
 | `Etl.gs` | ตัวขับซิงก์ (`syncCore`) + อะแดปเตอร์ Apps Script (`setupCoreSheets`, `dryRunShadowSync`, `runShadowSync`) |
 | `core-etl-bundle.gs` | ไฟล์รวม 4 ไฟล์ข้างบน วางใน Apps Script ไฟล์เดียว (สร้างด้วย `node central-core/build-bundle.js`) |
-| `test.js` | เทสต์ 17 เคส ข้อมูลสมมติ: `TZ=Asia/Bangkok node central-core/test.js` |
+| `test.js` | เทสต์ 24 เคส ข้อมูลสมมติ: `TZ=Asia/Bangkok node central-core/test.js` |
 
 ## วิธีติดตั้ง (ทำเอง ครั้งเดียว)
 1. สร้างโปรเจกต์ Apps Script **ใหม่** (แยกจาก e-EXAM) แล้ววางเนื้อหา `core-etl-bundle.gs` ทั้งไฟล์ลงใน `Code.gs` (ไฟล์เดียวจบ)
@@ -29,6 +30,13 @@
 - ซิงก์ซ้ำชุดเดิม ไม่มีแถว inserted/updated/removed
 - หัวคอลัมน์ต้นทางไม่ drift (ETL หยุดและบอกคอลัมน์ที่ขาด)
 - `rejected` อธิบายได้ทุกแถว
+
+## Phase 2 — ตรวจเทียบ (อ่านอย่างเดียว)
+รัน `runReconcile()` ใน editor แล้วดู Execution log: สรุป PASS/FAIL/WATCH ต่อหัวข้อ (ตอน, นักศึกษา, ลงทะเบียน, บุคลากร, ผู้สอน, รอบสอบ, ตารางสอบ, ความสมบูรณ์ของ Core)
+- เทียบกับ **ค่าที่แสดงในชีตต้นทาง** (getDisplayValues) ไม่ใช่ค่าที่ ETL แปลง จึงจับบั๊กอย่างวันสอบเลื่อน 1 วันได้
+- รายงานมีเฉพาะจำนวนและรหัสวิชา/ตอน ไม่มีชื่อ อีเมล หรือรหัสนักศึกษา
+- เกณฑ์ผ่าน: FAIL = 0 · WATCH ต้องอธิบายได้ (เช่น ผู้สอนที่จับคู่ไม่ได้, จำนวนนักศึกษาของตอนไม่ตรงจำนวนลงทะเบียนในต้นทางเอง)
+- ใช้ clasp: ไฟล์ที่ส่งขึ้นเพิ่ม `Reconcile.gs` (อยู่ใน `.claspignore` แล้ว)
 
 ## ติดตั้งด้วย clasp (ทางเลือก แทนการวางโค้ดเอง) — ใช้ใน Codespaces / VS Code terminal ได้
 ทำครั้งเดียว ในโฟลเดอร์ `central-core/` (ไฟล์ `appsscript.json` และ `.claspignore` เตรียมไว้แล้ว: ส่งขึ้นเฉพาะ 4 ไฟล์ `.gs`, **ไม่ส่งไฟล์ bundle** เพราะจะประกาศตัวแปรซ้ำ)

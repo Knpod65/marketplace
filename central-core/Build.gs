@@ -183,7 +183,7 @@ function buildExamSchedules(src, ctx) {
     if (!rid || !sid) { rejected.push('schedule: ไม่พบรอบหรือตอน'); return; }
     out.push({
       exam_round_id: rid, section_id: sid, exam_date: normalizeText(r.Exam_Date),
-      start_time: normalizeText(r.Start_Time), end_time: normalizeText(r.End_Time), exam_mode: 'onsite', is_central: '0',
+      start_time: cellToText('start_time', r.Start_Time, null), end_time: cellToText('end_time', r.End_Time, null), exam_mode: 'onsite', is_central: '0',
       status: mapScheduleStatus_(r.Status, normalizeText(r.Locked_At)),
       locked_by_person_id: '', locked_at: normalizeText(r.Locked_At)
     });

@@ -188,6 +188,25 @@ function realIo_() {
   };
 }
 
+/** อ่านชีตเป็น "ข้อความที่แสดงในชีต" ทุกคอลัมน์ (ใช้กับตัวตรวจเทียบ: เทียบกับสิ่งที่คนเห็นจริง) */
+function readSheetDisplay_(sheet, requiredHeaders) {
+  var last = sheet.getLastRow(), cols = sheet.getLastColumn();
+  if (cols < 1 || last < 1) return [];
+  var values = sheet.getRange(1, 1, last, cols).getDisplayValues();
+  var headers = values[0].map(function (h) { return String(h).trim(); });
+  if (requiredHeaders) {
+    var missing = missingHeaders(headers, requiredHeaders);
+    if (missing.length) throw new Error('ชีต ' + sheet.getName() + ' หัวคอลัมน์ไม่ตรง ขาด: ' + missing.join(', '));
+  }
+  var out = [];
+  for (var i = 1; i < values.length; i++) {
+    var row = {}, empty = true;
+    headers.forEach(function (h, j) { var t = String(values[i][j]).trim(); if (t !== '') empty = false; row[h] = t; });
+    if (!empty) out.push(row);
+  }
+  return out;
+}
+
 function withLock_(fn) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(30000)) throw new Error('มีการซิงก์อื่นกำลังทำงานอยู่ ลองใหม่ภายหลัง');
@@ -196,6 +215,26 @@ function withLock_(fn) {
 
 function dryRunShadowSync() { return withLock_(function () { var r = syncCore(realIo_(), { dryRun: true }); Logger.log(JSON.stringify(r, null, 1)); return r; }); }
 function runShadowSync() { return withLock_(function () { var r = syncCore(realIo_(), { dryRun: false }); Logger.log(JSON.stringify(r, null, 1)); return r; }); }
+
+/**
+ * Phase 2: ตรวจเทียบ Core กับต้นทาง (อ่านอย่างเดียว ไม่เขียนอะไร) — ดู Reconcile.gs
+ * รายงานใน Logs มีเฉพาะจำนวนและรหัสวิชา/ตอน ไม่มีชื่อ อีเมล หรือรหัสนักศึกษา
+ */
+function runReconcile() {
+  var src = SpreadsheetApp.openById(prop_('SRC_EXAM_ID')), io = realIo_(), disp = {};
+  Object.keys(SOURCE_REQUIRED_HEADERS).forEach(function (n) {
+    var sh = src.getSheetByName(n); if (!sh) throw new Error('ไม่พบชีตต้นทาง ' + n);
+    disp[n] = readSheetDisplay_(sh, SOURCE_REQUIRED_HEADERS[n]);
+  });
+  var um = src.getSheetByName('Unmatched_Instructors'); disp.Unmatched_Instructors = um ? readSheetDisplay_(um, null) : [];
+  var core = {};
+  ['terms', 'exam_rounds', 'courses', 'sections', 'persons', 'students', 'enrollments', 'section_instructors', 'exam_schedules']
+    .forEach(function (t) { core[t] = io.readCore(t); });
+  var rep = reconcileCore(disp, core);
+  Logger.log('สรุป: ' + JSON.stringify(rep.summary) + ' · ok=' + rep.ok);
+  rep.checks.forEach(function (c) { Logger.log('[' + c.status + '] ' + c.name + ' — ' + JSON.stringify(c.detail) + (c.samples.length ? ' ตัวอย่าง: ' + JSON.stringify(c.samples) : '')); });
+  return rep;
+}
 
 /** สร้าง/ตรวจชีต Core: ถ้ามีชีตอยู่แล้วแต่หัวไม่ตรง -> หยุด ไม่เขียนทับ */
 function setupCoreSheets() {
@@ -226,5 +265,5 @@ function setupCoreSheets() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { syncCore: syncCore, compareColumnsFor_: compareColumnsFor_ };
+  module.exports = { syncCore: syncCore, runReconcile: typeof runReconcile === 'function' ? runReconcile : null, compareColumnsFor_: compareColumnsFor_ };
 }

@@ -3,8 +3,8 @@ process.env.TZ = 'Asia/Bangkok';
 const vm = require('vm'), fs = require('fs'), path = require('path'), assert = require('assert');
 const ctx = { console, JSON, Date, Math };
 vm.createContext(ctx);
-['Schema.gs', 'Transform.gs', 'Build.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
-const R = vm.runInContext('({coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
+['Schema.gs', 'Transform.gs', 'Build.gs', 'Reconcile.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
+const R = vm.runInContext('({reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
 const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 
@@ -167,5 +167,38 @@ t('Term_ID ที่ Sheets แปลงเป็นวันที่ (1/2569 -
   const s2 = mkSrc(); s2.Manual_Sections[0].Term_ID = '2568-12-31'; s2.Manual_Sections[0].Session_ID = '1/2569-FINAL';
   const c2 = {}; const rep2 = R.syncCore(mkIo(s2, c2), { dryRun: false });
   assert.ok(c2.sections.some(x => x.section_key === '2569-1:900303:onsite:000'), 'ตอนที่เพิ่มเองต้องเข้าภาค 1/2569');
+});
+// ---------- Phase 2: reconcile ----------
+const toDisp = (src) => {
+  const d = JSON.parse(JSON.stringify(src)), z = n => String(n).padStart(2, '0');
+  const ts = iso => { if (!iso) return ''; const t = new Date(new Date(iso).getTime() + 7 * 3600e3); return z(t.getUTCDate()) + '/' + z(t.getUTCMonth() + 1) + '/' + t.getUTCFullYear() + ' ' + z(t.getUTCHours()) + ':' + z(t.getUTCMinutes()); };
+  d.Exam_Sessions.forEach(r => ['Open_At', 'Close_At', 'Files_Close_At'].forEach(k => r[k] = ts(r[k])));
+  d.Schedules.forEach(r => { const m = r.Exam_Date.match(/^(\d{4})-(\d{2})-(\d{2})$/); if (m) r.Exam_Date = m[3] + '/' + m[2] + '/' + m[1]; });
+  d.Unmatched_Instructors = []; return d;
+};
+const fresh = () => { const c = {}; R.syncCore(mkIo(mkSrc(), c), { dryRun: false }); return c; };
+const status = (rep, part) => (rep.checks.find(c => c.name.includes(part)) || {}).status;
+t('reconcile: Core ที่ซิงก์ถูกต้อง -> ไม่มี FAIL (มี WATCH ผู้สอนที่จับคู่ไม่ได้)', () => {
+  const rep = R.reconcileCore(toDisp(mkSrc()), fresh());
+  assert.strictEqual(rep.ok, true, JSON.stringify(rep.checks.filter(c => c.status === 'FAIL')));
+  assert.strictEqual(status(rep, 'ผู้สอนที่จับคู่'), 'WATCH'); assert.strictEqual(status(rep, 'วัน/เวลาสอบ'), 'PASS');
+});
+t('reconcile: จับวันสอบที่เลื่อน 1 วัน (บั๊กที่เคยเกิดจริง)', () => {
+  const c = fresh(); c.exam_schedules[0].exam_date = '2026-12-19';
+  const rep = R.reconcileCore(toDisp(mkSrc()), c);
+  assert.strictEqual(rep.ok, false); assert.strictEqual(status(rep, 'วัน/เวลาสอบ'), 'FAIL');
+  assert.ok(JSON.stringify(rep.checks).includes('2026-12-19'));
+});
+t('reconcile: จับการลงทะเบียนที่หาย / จำนวนนักศึกษา / บุคลากร / ตอนที่ขาด', () => {
+  let c = fresh(); c.enrollments.pop(); assert.strictEqual(status(R.reconcileCore(toDisp(mkSrc()), c), 'enrollments'), 'FAIL');
+  c = fresh(); c.sections.find(s => s.course_id && s.section_key === '2569-2:900101:001:000').student_count = '99'; assert.strictEqual(status(R.reconcileCore(toDisp(mkSrc()), c), 'student_count ตรงต้นทาง'), 'FAIL');
+  c = fresh(); c.persons.length = 0; assert.strictEqual(status(R.reconcileCore(toDisp(mkSrc()), c), 'persons'), 'FAIL');
+  c = fresh(); c.sections.pop(); assert.strictEqual(R.reconcileCore(toDisp(mkSrc()), c).ok, false);
+  c = fresh(); c.enrollments[0].student_id = 'NOPE'; assert.strictEqual(status(R.reconcileCore(toDisp(mkSrc()), c), 'FK'), 'FAIL');
+});
+t('reconcile: ผลลัพธ์ไม่มีชื่อ อีเมล หรือรหัสนักศึกษา', () => {
+  const c = fresh(); c.exam_schedules[0].exam_date = '2026-12-19'; c.enrollments.pop();
+  const txt = JSON.stringify(R.reconcileCore(toDisp(mkSrc()), c));
+  ['teacher.a@example.org', 'นักศึกษา หนึ่ง', '6600000001', '6600000002', 'อาจารย์ ตัวอย่าง'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
 });
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');
