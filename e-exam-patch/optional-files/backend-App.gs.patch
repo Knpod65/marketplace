@@ -1,0 +1,18 @@
+--- a/App.gs
++++ b/App.gs
+@@ -1360,13 +1360,9 @@
+ 
+   if (!row.Requested_Exam_Date) throw new Error('กรุณายืนยันวันและเวลาสอบ');
+ 
++  // ไฟล์ข้อสอบ "ไม่บังคับ" (ธ.ค. 2569): ยืนยันวัน-รูปแบบการสอบได้โดยไม่ต้องแนบไฟล์ — ไม่เลือกวิธีส่งไฟล์ก็ได้
++  // และเลือก 'send'/'upload' โดยยังไม่อัปโหลดก็ได้ (แนบทีหลังได้จนถึงวันปิดรอบส่งไฟล์) ยังตรวจเฉพาะ 'ใช้ข้อสอบร่วม'
+   var fileMode = String(row.File_Mode || row.Material_Source || '');
+-  if (!fileMode) throw new Error('กรุณาเลือกวิธีส่งหรือจัดเตรียมข้อสอบ');
+-  if (fileMode === 'send' || fileMode === 'upload') {
+-    if (activeExamMaterialsForSection_(row.Section_Key).length === 0) {
+-      throw new Error('กรุณาอัปโหลดไฟล์ข้อสอบอย่างน้อย 1 ไฟล์');
+-    }
+-  }
+   if (fileMode === 'shared' && !String(row.Shared_With_Sections || '').trim()) {
+     throw new Error('กรุณาระบุอย่างน้อย 1 ตอนที่ใช้ข้อสอบร่วมกัน');
+   }
