@@ -4,7 +4,7 @@ const vm = require('vm'), fs = require('fs'), path = require('path'), assert = r
 const ctx = { console, JSON, Date, Math };
 vm.createContext(ctx);
 ['Schema.gs', 'Transform.gs', 'Build.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
-const R = vm.runInContext('({newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
+const R = vm.runInContext('({canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
 const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 
@@ -39,8 +39,11 @@ t('คีย์ตอน: core และ legacy', () => {
   const term = R.parseTermId('2/2569');
   assert.strictEqual(R.coreSectionKey(term, '900101', 1, ''), '2569-2:900101:001:000');
   assert.strictEqual(R.legacySectionKey('2/2569', '900101', 1, ''), '2/2569|900101|001|000');
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(R.parseLegacySectionKey('2/2569|900101|001|000'))), { termId: '2/2569', courseCode: '900101', sec: '001', lab: '000' });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(R.parseLegacySectionKey('2/2569|900101|001|000'))), { termId: '2/2569', roundId: '', courseCode: '900101', sec: '001', lab: '000' });
   assert.strictEqual(R.parseLegacySectionKey('bad'), null);
+  // ตารางสอบจริงใช้รหัสรอบนำหน้า ('2/2569-MID|...') ต้องได้ภาคเดียวกัน
+  assert.strictEqual(R.canonicalLegacyKey('2/2569-MID|900101|1|'), '2/2569|900101|001|000');
+  assert.strictEqual(R.canonicalLegacyKey('2/2569|900101|001|000'), '2/2569|900101|001|000');
 });
 t('รหัสรอบ', () => { assert.strictEqual(R.parseRoundId('2/2569-MID').code, '2569-2-MID'); assert.strictEqual(R.parseRoundId('x'), null); });
 t('กัน formula injection', () => {
@@ -76,13 +79,13 @@ t('planUpsert: การ์ดกันล้างข้อมูล', () => {
 
 // ---------- ETL ทั้งสาย (ข้อมูลสมมติ) ----------
 const mkSrc = () => ({
-  Exam_Sessions: [{ Session_ID: '2/2569-MID', Term_ID: '2/2569', Session_Type: 'MID', Name: 'กลางภาค', Open_At: '2026-11-01T00:00:00.000Z', Close_At: '2026-12-11T16:59:00.000Z', Status: 'open', Phase: 'collect', Files_Close_At: '2026-12-29T16:59:00.000Z' }],
+  Exam_Sessions: [{ Session_ID: '2/2569-MID', Term_ID: '2/2569', Session_Type: 'MID', Name: 'กลางภาค', Open_At: '2026-11-01T00:00:00.000Z', Close_At: '2026-12-11T16:59:00.000Z', Status: 'open', Phase: 'auto', Files_Close_At: '2026-12-29T16:59:00.000Z' }],
   Courses_Import: [
     { Session_ID: '2/2569', Course_Code: '900101', Sec: '1', Lab: '', Course_Type: 'T', Credits: '3', Students: '40', Course_Title: 'วิชาตัวอย่าง ก', Course_Tag: '' },
     { Session_ID: '2/2569', Course_Code: '900101', Sec: '002', Lab: '000', Course_Type: 'T', Credits: '3', Students: '35', Course_Title: 'วิชาตัวอย่าง ก', Course_Tag: '' },
     { Session_ID: '2/2569', Course_Code: '900202', Sec: '001', Lab: '000', Course_Type: 'T', Credits: '2', Students: '20', Course_Title: 'วิชาตัวอย่าง ข', Course_Tag: '' }],
-  Manual_Sections: [{ Section_Key: 'M1', Session_ID: '2/2569', Term_ID: '2/2569', Course_Code: '900303', Sec: '001', Lab: '000', Course_Title: 'ตอนเพิ่มเอง', Students: '10', Active: 'TRUE' }],
-  Section_Exclusions: [{ Section_Key: '2/2569|900202|001|000', Reason: 'ทดสอบ', Active: 'TRUE' }],
+  Manual_Sections: [{ Section_Key: 'M1', Session_ID: '2/2569-MID', Term_ID: '2/2569', Course_Code: '900303', Sec: 'onsite', Lab: '0', Course_Title: 'ตอนเพิ่มเอง', Students: '10', Active: 'TRUE' }],
+  Section_Exclusions: [{ Section_Key: '2/2569-MID|900202|001|000', Reason: 'ทดสอบ', Active: 'TRUE' }],
   Contacts: [{ Email: 'Teacher.A@example.org', Name: 'อาจารย์ ตัวอย่าง', Unit: 'หน่วย 1', Mobile: '+66000000000', Type: 'faculty' }, { Email: 'bad-email', Name: 'x', Unit: '', Mobile: '', Type: '' }],
   Registrations_Import: [
     { Session_ID: '2/2569', Course_Code: '900101', Sec: '1', Lab: '', Instructor_Name_Raw: 'อาจารย์ ตัวอย่าง', Students_Count: '40', Co_Teach_Fraction: '1', Source_Role: 'Lecturer', Resolved_Email: 'teacher.a@example.org', Match_Method: 'email' },
@@ -92,8 +95,9 @@ const mkSrc = () => ({
     { Session_ID: '2/2569', Student_ID: '6600000001', Name: 'นักศึกษา หนึ่ง', SName: 'หนึ่ง', Course_Code: '900101', Sec: '001', Lab: '000', Type_Regist: 'R', Major: 'สาขา ก' },
     { Session_ID: '2/2569', Student_ID: '6600000001', Name: 'นักศึกษา หนึ่ง', SName: 'หนึ่ง', Course_Code: '900202', Sec: '001', Lab: '000', Type_Regist: 'R', Major: 'สาขา ก' },
     { Session_ID: '2/2569', Student_ID: '6600000002', Name: 'นักศึกษา สอง', SName: 'สอง', Course_Code: '900101', Sec: '002', Lab: '000', Type_Regist: 'R', Major: 'สาขา ข' }],
-  Schedules: [{ Id: 'S1', Session_ID: '2/2569-MID', Section_Key: '2/2569|900101|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: '', Locked_At: '2026-12-12T03:00:00.000Z' },
-    { Id: 'S2', Session_ID: '2/2569-MID', Section_Key: '2/2569|111111|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: 'draft', Locked_At: '' }]
+  Schedules: [{ Id: 'S1', Session_ID: '2/2569-MID', Section_Key: '2/2569-MID|900101|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: 'confirmed_by_registrar', Locked_At: '' },
+    { Id: 'S2', Session_ID: '2/2569-MID', Section_Key: '2/2569-MID|900202|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: 'proposed', Locked_At: '' },
+    { Id: 'S3', Session_ID: '2/2569-MID', Section_Key: '2/2569-MID|111111|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: 'draft', Locked_At: '' }]
 });
 const mkIo = (src, core) => { let i = 0, writes = 0; return { readSource: n => JSON.parse(JSON.stringify(src[n])), readCore: tb => JSON.parse(JSON.stringify(core[tb] || [])),
   writeCore: (tb, rows) => { writes++; core[tb] = JSON.parse(JSON.stringify(rows)); }, now: () => '2026-12-01T00:00:00.000Z', newId: () => 'ID' + String(++i).padStart(4, '0'), get writes() { return writes; } }; };
@@ -111,12 +115,13 @@ t('ETL: ผลการซิงก์ครั้งแรก', () => {
   assert.strictEqual(core.courses.length, 3); assert.strictEqual(core.sections.length, 4);
   const s = Object.fromEntries(core.sections.map(r => [r.section_key, r]));
   assert.ok(s['2569-2:900101:001:000']); assert.strictEqual(s['2569-2:900101:001:000'].legacy_section_key, '2/2569|900101|001|000');
-  assert.strictEqual(s['2569-2:900202:001:000'].is_excluded, '1'); assert.strictEqual(s['2569-2:900303:001:000'].is_manual, '1');
+  assert.strictEqual(s['2569-2:900202:001:000'].is_excluded, '1'); assert.strictEqual(s['2569-2:900303:onsite:000'].is_manual, '1');
   assert.strictEqual(core.persons.length, 1); assert.strictEqual(core.persons[0].email, 'teacher.a@example.org');
   assert.strictEqual(core.students.length, 2); assert.strictEqual(core.enrollments.length, 3);
   assert.strictEqual(core.section_instructors.length, 2); assert.strictEqual(core.section_instructors.filter(r => r.person_id === '').length, 1);
-  assert.strictEqual(core.exam_rounds[0].code, '2569-2-MID'); assert.strictEqual(core.exam_schedules.length, 1);
-  assert.strictEqual(core.exam_schedules[0].status, 'locked');
+  assert.strictEqual(core.exam_rounds[0].code, '2569-2-MID'); assert.strictEqual(core.exam_schedules.length, 2);
+  assert.deepStrictEqual(core.exam_schedules.map(r => r.status).sort(), ['confirmed', 'proposed']);
+  assert.strictEqual(core.exam_rounds[0].phase_mode, 'auto'); assert.strictEqual(core.exam_rounds[0].phase, 'collect');
   assert.strictEqual(core.import_batches.length, 1); assert.strictEqual(core.audit_logs.length, 1);
   assert.strictEqual(rep.rejectedCount, 2); assert.strictEqual(core.import_batches[0].status, 'partial');
 });
@@ -139,6 +144,19 @@ t('ETL: ต้นทางเปลี่ยน -> update/soft delete แต่�
   const r = R.syncCore(mkIo(s2, core), { dryRun: false });
   const by = Object.fromEntries(core.sections.map(x => [x.section_key, x]));
   assert.strictEqual(by['2569-2:900101:001:000'].student_count, '41'); assert.strictEqual(by['2569-2:900101:002:000'].deleted_at !== '', true);
-  assert.strictEqual(by['2569-2:900303:001:000'].deleted_at, '', 'ตอนที่เพิ่มเองต้องคงอยู่'); assert.strictEqual(r.tables.sections.updated, 1);
+  assert.strictEqual(by['2569-2:900303:onsite:000'].deleted_at, '', 'ตอนที่เพิ่มเองต้องคงอยู่'); assert.strictEqual(r.tables.sections.updated, 1);
+});
+t('รูปแบบวันที่/เวลาที่แสดงใน e-EXAM (dd/MM/yyyy HH:mm เวลาไทย) -> ISO UTC', () => {
+  assert.strictEqual(R.parseDisplayDate('12/12/2026 00:00', true), '2026-12-11T17:00:00.000Z');
+  assert.strictEqual(R.parseDisplayDate('29/08/2026', false), '2026-08-29');
+  assert.strictEqual(R.cellToText('Open_At', '01/12/2026 00:00', fmt), '2026-11-30T17:00:00.000Z');
+  assert.strictEqual(R.cellToText('Exam_Date', '21/01/2027', fmt), '2027-01-21');
+  assert.strictEqual(R.cellToText('Close_At', new Date('2026-12-11T17:00:00Z'), fmt), '2026-12-11T17:00:00.000Z', 'Close_At เป็นเวลา ไม่ใช่วันที่');
+});
+t('เฟสของรอบ: auto คำนวณจากเวลา, manual คงค่า', () => {
+  const src2 = mkSrc(); const run = (now, phase) => { const c = {}; src2.Exam_Sessions[0].Phase = phase; const io = mkIo(src2, c); io.now = () => now; R.syncCore(io, { dryRun: false }); return c.exam_rounds[0]; };
+  assert.strictEqual(run('2026-12-20T00:00:00.000Z', 'auto').phase, 'files');
+  assert.strictEqual(run('2027-01-05T00:00:00.000Z', 'auto').phase, 'closed');
+  const m = run('2027-01-05T00:00:00.000Z', 'files'); assert.strictEqual(m.phase, 'files'); assert.strictEqual(m.phase_mode, 'manual');
 });
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');

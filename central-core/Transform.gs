@@ -56,10 +56,19 @@ function legacySectionKey(termId, courseCode, sec, lab) {
   return [normalizeText(termId), normalizeText(courseCode), normalizeSectionPart(sec), normalizeSectionPart(lab)].join('|');
 }
 
+/** คีย์เดิมของ e-EXAM ขึ้นต้นด้วยภาค ('2/2569|...') หรือรหัสรอบ ('2/2569-MID|...') -> ได้ termId เสมอ */
 function parseLegacySectionKey(key) {
   var p = String(key || '').split('|');
-  if (p.length !== 4 || !parseTermId(p[0])) return null;
-  return { termId: p[0], courseCode: p[1], sec: p[2], lab: p[3] };
+  if (p.length !== 4) return null;
+  var round = parseRoundId(p[0]), termId = round ? round.termId : (parseTermId(p[0]) ? p[0].trim() : '');
+  if (!termId) return null;
+  return { termId: termId, roundId: round ? p[0].trim() : '', courseCode: p[1], sec: p[2], lab: p[3] };
+}
+
+/** ทำคีย์เดิมให้เป็นรูปมาตรฐานเดียว (ภาค|วิชา|sec|lab) เพื่อเทียบกันได้ไม่ว่าต้นทางใช้รูปไหน */
+function canonicalLegacyKey(key) {
+  var k = parseLegacySectionKey(key);
+  return k ? legacySectionKey(k.termId, k.courseCode, k.sec, k.lab) : '';
 }
 
 /** กันสูตรแฝงก่อนเขียนชีต (= + - @ tab CR) เลขลบ/เบอร์ +66 ไม่ถูกแตะ */
@@ -70,10 +79,22 @@ function neutralizeFormula(value) {
   return "'" + value;
 }
 
-function isTimestampColumn(h) { return /_at$/.test(h); }
-function isDateColumn(h) { return /_(date|on)$/.test(h) || h === 'valid_from' || h === 'valid_to'; }
-function isTimeColumn(h) { return /_time$/.test(h); }
+// ไม่สนตัวพิมพ์: ต้นทางใช้ Start_Time / Open_At / Exam_Date  ส่วน Core ใช้ snake_case ตัวเล็ก
+function isTimestampColumn(h) { return /_at$/i.test(h); }
+function isDateColumn(h) { return /_(date|on)$/i.test(h) || h === 'valid_from' || h === 'valid_to'; }
+function isTimeColumn(h) { return /_time$/i.test(h); }
 var BOOLEAN_COLUMNS_ = { is_manual: 1, is_excluded: 1, is_central: 1, is_borrowed: 1, is_active: 1 };
+
+/** 'dd/MM/yyyy HH:mm' (เวลาไทย) -> ISO UTC; 'dd/MM/yyyy' -> 'yyyy-MM-dd'; อื่นๆ -> null */
+function parseDisplayDate(text, withTime) {
+  var m = String(text).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?$/);
+  if (!m) return null;
+  var z = function (n) { return ('0' + n).slice(-2); };
+  var ymd = m[3] + '-' + z(m[2]) + '-' + z(m[1]);
+  if (!withTime) return ymd;
+  var d = new Date(ymd + 'T' + z(m[4] || 0) + ':' + z(m[5] || 0) + ':00+07:00');
+  return isNaN(d.getTime()) ? null : d.toISOString();
+}
 
 /** ค่าจากเซลล์ -> ข้อความมาตรฐาน (fmt(date, pattern) ฉีดมาจาก Utilities.formatDate) */
 function cellToText(header, value, fmt) {
@@ -91,6 +112,13 @@ function cellToText(header, value, fmt) {
     return (b === 'true' || b === '1') ? '1' : (b === 'false' || b === '0' || b === '' ? '0' : String(value));
   }
   var text = String(value).trim();
+  if (isTimestampColumn(header)) {
+    var iso = parseDisplayDate(text, true);
+    if (iso) return iso;
+  } else if (isDateColumn(header)) {
+    var day = parseDisplayDate(text, false);
+    if (day) return day;
+  }
   if (isTimeColumn(header)) {
     var t = text.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
     if (t) return ('0' + t[1]).slice(-2) + ':' + t[2];
@@ -185,7 +213,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     newUlid: newUlid, normalizeSectionPart: normalizeSectionPart, normalizeEmail: normalizeEmail,
     normalizeText: normalizeText, parseTermId: parseTermId, parseRoundId: parseRoundId,
-    coreSectionKey: coreSectionKey, legacySectionKey: legacySectionKey, parseLegacySectionKey: parseLegacySectionKey,
+    coreSectionKey: coreSectionKey, legacySectionKey: legacySectionKey, parseLegacySectionKey: parseLegacySectionKey, canonicalLegacyKey: canonicalLegacyKey, parseDisplayDate: parseDisplayDate,
     neutralizeFormula: neutralizeFormula, cellToText: cellToText, textToCell: textToCell,
     missingHeaders: missingHeaders, rowKey: rowKey, planUpsert: planUpsert
   };

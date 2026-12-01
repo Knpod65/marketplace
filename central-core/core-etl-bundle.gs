@@ -73,7 +73,7 @@ var CORE_ENUMS = {
   instructor_role: ['lecturer', 'co'],
   match_method: ['email', 'name', 'alias', 'manual', 'none'],
   exam_mode: ['onsite', 'online'],
-  schedule_status: ['draft', 'locked', 'cancelled'],
+  schedule_status: ['draft', 'proposed', 'confirmed', 'locked', 'cancelled'],
   batch_status: ['running', 'ok', 'failed', 'partial']
 };
 
@@ -140,10 +140,19 @@ function legacySectionKey(termId, courseCode, sec, lab) {
   return [normalizeText(termId), normalizeText(courseCode), normalizeSectionPart(sec), normalizeSectionPart(lab)].join('|');
 }
 
+/** คีย์เดิมของ e-EXAM ขึ้นต้นด้วยภาค ('2/2569|...') หรือรหัสรอบ ('2/2569-MID|...') -> ได้ termId เสมอ */
 function parseLegacySectionKey(key) {
   var p = String(key || '').split('|');
-  if (p.length !== 4 || !parseTermId(p[0])) return null;
-  return { termId: p[0], courseCode: p[1], sec: p[2], lab: p[3] };
+  if (p.length !== 4) return null;
+  var round = parseRoundId(p[0]), termId = round ? round.termId : (parseTermId(p[0]) ? p[0].trim() : '');
+  if (!termId) return null;
+  return { termId: termId, roundId: round ? p[0].trim() : '', courseCode: p[1], sec: p[2], lab: p[3] };
+}
+
+/** ทำคีย์เดิมให้เป็นรูปมาตรฐานเดียว (ภาค|วิชา|sec|lab) เพื่อเทียบกันได้ไม่ว่าต้นทางใช้รูปไหน */
+function canonicalLegacyKey(key) {
+  var k = parseLegacySectionKey(key);
+  return k ? legacySectionKey(k.termId, k.courseCode, k.sec, k.lab) : '';
 }
 
 /** กันสูตรแฝงก่อนเขียนชีต (= + - @ tab CR) เลขลบ/เบอร์ +66 ไม่ถูกแตะ */
@@ -154,10 +163,22 @@ function neutralizeFormula(value) {
   return "'" + value;
 }
 
-function isTimestampColumn(h) { return /_at$/.test(h); }
-function isDateColumn(h) { return /_(date|on)$/.test(h) || h === 'valid_from' || h === 'valid_to'; }
-function isTimeColumn(h) { return /_time$/.test(h); }
+// ไม่สนตัวพิมพ์: ต้นทางใช้ Start_Time / Open_At / Exam_Date  ส่วน Core ใช้ snake_case ตัวเล็ก
+function isTimestampColumn(h) { return /_at$/i.test(h); }
+function isDateColumn(h) { return /_(date|on)$/i.test(h) || h === 'valid_from' || h === 'valid_to'; }
+function isTimeColumn(h) { return /_time$/i.test(h); }
 var BOOLEAN_COLUMNS_ = { is_manual: 1, is_excluded: 1, is_central: 1, is_borrowed: 1, is_active: 1 };
+
+/** 'dd/MM/yyyy HH:mm' (เวลาไทย) -> ISO UTC; 'dd/MM/yyyy' -> 'yyyy-MM-dd'; อื่นๆ -> null */
+function parseDisplayDate(text, withTime) {
+  var m = String(text).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::\d{2})?)?$/);
+  if (!m) return null;
+  var z = function (n) { return ('0' + n).slice(-2); };
+  var ymd = m[3] + '-' + z(m[2]) + '-' + z(m[1]);
+  if (!withTime) return ymd;
+  var d = new Date(ymd + 'T' + z(m[4] || 0) + ':' + z(m[5] || 0) + ':00+07:00');
+  return isNaN(d.getTime()) ? null : d.toISOString();
+}
 
 /** ค่าจากเซลล์ -> ข้อความมาตรฐาน (fmt(date, pattern) ฉีดมาจาก Utilities.formatDate) */
 function cellToText(header, value, fmt) {
@@ -175,6 +196,13 @@ function cellToText(header, value, fmt) {
     return (b === 'true' || b === '1') ? '1' : (b === 'false' || b === '0' || b === '' ? '0' : String(value));
   }
   var text = String(value).trim();
+  if (isTimestampColumn(header)) {
+    var iso = parseDisplayDate(text, true);
+    if (iso) return iso;
+  } else if (isDateColumn(header)) {
+    var day = parseDisplayDate(text, false);
+    if (day) return day;
+  }
   if (isTimeColumn(header)) {
     var t = text.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
     if (t) return ('0' + t[1]).slice(-2) + ':' + t[2];
@@ -269,7 +297,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     newUlid: newUlid, normalizeSectionPart: normalizeSectionPart, normalizeEmail: normalizeEmail,
     normalizeText: normalizeText, parseTermId: parseTermId, parseRoundId: parseRoundId,
-    coreSectionKey: coreSectionKey, legacySectionKey: legacySectionKey, parseLegacySectionKey: parseLegacySectionKey,
+    coreSectionKey: coreSectionKey, legacySectionKey: legacySectionKey, parseLegacySectionKey: parseLegacySectionKey, canonicalLegacyKey: canonicalLegacyKey, parseDisplayDate: parseDisplayDate,
     neutralizeFormula: neutralizeFormula, cellToText: cellToText, textToCell: textToCell,
     missingHeaders: missingHeaders, rowKey: rowKey, planUpsert: planUpsert
   };
@@ -328,11 +356,13 @@ function buildCourses(src) {
 function buildSections(src, ctx) {
   var excl = {};
   src.Section_Exclusions.forEach(function (r) {
-    if (truthy_(r.Active)) excl[normalizeText(r.Section_Key)] = normalizeText(r.Reason);
+    if (truthy_(r.Active)) excl[canonicalLegacyKey(r.Section_Key)] = normalizeText(r.Reason);
   });
   var out = [], rejected = [];
   function add(r, isManual) {
-    var termText = normalizeText(r.Session_ID) || normalizeText(r.Term_ID);
+    // Courses_Import.Session_ID = ภาค ('2/2569') ส่วน Manual_Sections.Session_ID = รหัสรอบ ('2/2569-MID') ให้ใช้ Term_ID ก่อน
+    var termText = normalizeText(r.Term_ID) || normalizeText(r.Session_ID);
+    var rd = parseRoundId(termText); if (rd) termText = rd.termId;
     var term = parseTermId(termText);
     var code = normalizeText(r.Course_Code);
     if (!term || !code) { rejected.push('section: Session_ID/Course_Code ไม่ถูกต้อง'); return; }
@@ -413,24 +443,42 @@ function buildSectionInstructors(src, ctx) {
   return { rows: out, rejected: rejected };
 }
 
+/** ช่วงที่ควรเป็น ณ เวลา now (ISO): ก่อนปิดเลือกวัน=collect · ก่อนปิดไฟล์=files · หลังจากนั้น=closed */
+function derivePhase_(nowIso, closeAt, filesCloseAt) {
+  var now = new Date(nowIso).getTime(), c = closeAt ? new Date(closeAt).getTime() : NaN, f = filesCloseAt ? new Date(filesCloseAt).getTime() : NaN;
+  if (!isNaN(c) && now <= c) return 'collect';
+  if (!isNaN(f) && now <= f) return 'files';
+  return isNaN(c) && isNaN(f) ? 'collect' : 'closed';
+}
+
 function buildExamRounds(src, ctx) {
   var out = [];
   src.Exam_Sessions.forEach(function (r) {
     var p = parseRoundId(r.Session_ID);
     var termId = p && ctx.termId(p.termId);
     if (!p || !termId) return;
-    var phase = normalizeText(r.Phase).toLowerCase();
+    // e-EXAM: Phase='auto' = ระบบสลับช่วงตามวันที่ · 'collect'/'files' = แอดมินตั้งมือ · ว่าง = รอบเก่าช่วงเดียว
+    var raw = normalizeText(r.Phase).toLowerCase(), mode = raw === 'auto' ? 'auto' : 'manual', phase = raw;
+    if (mode === 'auto') phase = derivePhase_(ctx.now, r.Close_At, r.Files_Close_At);
+    else if (CORE_ENUMS.phase.indexOf(phase) < 0) phase = 'collect';
     out.push({
       term_id: termId, code: p.code, round_type: p.roundType, name: normalizeText(r.Name),
       open_at: normalizeText(r.Open_At), close_at: normalizeText(r.Close_At), files_close_at: normalizeText(r.Files_Close_At),
-      phase: CORE_ENUMS.phase.indexOf(phase) >= 0 ? phase : 'collect', phase_mode: phase ? 'auto' : 'manual',
-      status: normalizeText(r.Status).toLowerCase() || 'open'
+      phase: phase, phase_mode: mode, status: normalizeText(r.Status).toLowerCase() || 'open'
     });
   });
   return out;
 }
 
-/** ctx.roundId(code)->id  ctx.sectionIdByLegacy(legacyKey)->id  ctx.personId(email)->id */
+/** สถานะตารางสอบของต้นทาง: confirmed_by_registrar -> confirmed · proposed -> proposed */
+function mapScheduleStatus_(raw, lockedAt) {
+  var st = normalizeText(raw).toLowerCase();
+  if (st === 'confirmed_by_registrar') return 'confirmed';
+  if (CORE_ENUMS.schedule_status.indexOf(st) >= 0) return st;
+  return lockedAt ? 'locked' : 'draft';
+}
+
+/** ctx.roundId(code)->id  ctx.sectionIdByLegacy(legacyKey)->id */
 function buildExamSchedules(src, ctx) {
   var out = [], rejected = [];
   src.Schedules.forEach(function (r) {
@@ -438,11 +486,10 @@ function buildExamSchedules(src, ctx) {
     var rid = round && ctx.roundId(round.code);
     var sid = leg && ctx.sectionIdByLegacy(legacySectionKey(leg.termId, leg.courseCode, leg.sec, leg.lab));
     if (!rid || !sid) { rejected.push('schedule: ไม่พบรอบหรือตอน'); return; }
-    var st = normalizeText(r.Status).toLowerCase();
     out.push({
       exam_round_id: rid, section_id: sid, exam_date: normalizeText(r.Exam_Date),
       start_time: normalizeText(r.Start_Time), end_time: normalizeText(r.End_Time), exam_mode: 'onsite', is_central: '0',
-      status: CORE_ENUMS.schedule_status.indexOf(st) >= 0 ? st : (normalizeText(r.Locked_At) ? 'locked' : 'draft'),
+      status: mapScheduleStatus_(r.Status, normalizeText(r.Locked_At)),
       locked_by_person_id: '', locked_at: normalizeText(r.Locked_At)
     });
   });
@@ -539,7 +586,7 @@ function syncCore(io, opts) {
   var si = buildSectionInstructors(src, { sectionId: function (k) { return sectionByKey[k] || ''; }, personId: function (e) { return personByEmail[e] || ''; } });
   run('section_instructors', si.rows, si.rejected);
 
-  var rounds = run('exam_rounds', buildExamRounds(src, { termId: termIdByText }));
+  var rounds = run('exam_rounds', buildExamRounds(src, { termId: termIdByText, now: now }));
   var roundByCode = idMap(rounds, function (r) { return r.code; });
   var sch = buildExamSchedules(src, { roundId: function (c) { return roundByCode[c] || ''; }, sectionIdByLegacy: function (k) { return sectionByLegacy[k] || ''; } });
   run('exam_schedules', sch.rows, sch.rejected);
@@ -583,7 +630,11 @@ function fmtDate_(d, pattern) { return Utilities.formatDate(d, Session.getScript
 function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
   var last = sheet.getLastRow(), cols = sheet.getLastColumn();
   if (cols < 1) throw new Error('ชีต ' + sheet.getName() + ' ไม่มีหัวคอลัมน์');
-  var values = sheet.getRange(1, 1, Math.max(last, 1), cols).getValues();
+  var range = sheet.getRange(1, 1, Math.max(last, 1), cols);
+  var values = range.getValues();
+  // คอลัมน์เวลาล้วน (Start_Time) ต้องอ่านเป็นข้อความที่แสดง: ค่า Date ของเวลาล้วนอยู่ที่ปี 1899 ซึ่ง
+  // เขตเวลา Asia/Bangkok ในอดีตเป็น +6:42 ทำให้ formatDate ได้เวลาเพี้ยน (เจอใน e-EXAM มาแล้ว)
+  var display = range.getDisplayValues();
   var headers = values[0].map(function (h) { return String(h).trim(); });
   var missing = missingHeaders(headers, requiredHeaders);
   if (missing.length) throw new Error('ชีต ' + sheet.getName() + ' หัวคอลัมน์ไม่ตรง ขาด: ' + missing.join(', '));
@@ -594,7 +645,7 @@ function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
   for (var i = 1; i < values.length; i++) {
     var row = {}, empty = true;
     headers.forEach(function (h, j) {
-      var t = cellToText(h, values[i][j], fmtDate_);
+      var t = cellToText(h, isTimeColumn(h) ? display[i][j] : values[i][j], fmtDate_);
       if (t !== '') empty = false;
       row[h] = t;
     });

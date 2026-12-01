@@ -81,7 +81,7 @@ function syncCore(io, opts) {
   var si = buildSectionInstructors(src, { sectionId: function (k) { return sectionByKey[k] || ''; }, personId: function (e) { return personByEmail[e] || ''; } });
   run('section_instructors', si.rows, si.rejected);
 
-  var rounds = run('exam_rounds', buildExamRounds(src, { termId: termIdByText }));
+  var rounds = run('exam_rounds', buildExamRounds(src, { termId: termIdByText, now: now }));
   var roundByCode = idMap(rounds, function (r) { return r.code; });
   var sch = buildExamSchedules(src, { roundId: function (c) { return roundByCode[c] || ''; }, sectionIdByLegacy: function (k) { return sectionByLegacy[k] || ''; } });
   run('exam_schedules', sch.rows, sch.rejected);
@@ -125,7 +125,11 @@ function fmtDate_(d, pattern) { return Utilities.formatDate(d, Session.getScript
 function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
   var last = sheet.getLastRow(), cols = sheet.getLastColumn();
   if (cols < 1) throw new Error('ชีต ' + sheet.getName() + ' ไม่มีหัวคอลัมน์');
-  var values = sheet.getRange(1, 1, Math.max(last, 1), cols).getValues();
+  var range = sheet.getRange(1, 1, Math.max(last, 1), cols);
+  var values = range.getValues();
+  // คอลัมน์เวลาล้วน (Start_Time) ต้องอ่านเป็นข้อความที่แสดง: ค่า Date ของเวลาล้วนอยู่ที่ปี 1899 ซึ่ง
+  // เขตเวลา Asia/Bangkok ในอดีตเป็น +6:42 ทำให้ formatDate ได้เวลาเพี้ยน (เจอใน e-EXAM มาแล้ว)
+  var display = range.getDisplayValues();
   var headers = values[0].map(function (h) { return String(h).trim(); });
   var missing = missingHeaders(headers, requiredHeaders);
   if (missing.length) throw new Error('ชีต ' + sheet.getName() + ' หัวคอลัมน์ไม่ตรง ขาด: ' + missing.join(', '));
@@ -136,7 +140,7 @@ function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
   for (var i = 1; i < values.length; i++) {
     var row = {}, empty = true;
     headers.forEach(function (h, j) {
-      var t = cellToText(h, values[i][j], fmtDate_);
+      var t = cellToText(h, isTimeColumn(h) ? display[i][j] : values[i][j], fmtDate_);
       if (t !== '') empty = false;
       row[h] = t;
     });

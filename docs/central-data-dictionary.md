@@ -35,7 +35,7 @@
 | open_at | TIMESTAMP | Y | | เริ่มรับข้อมูล (UTC) | E.Exam_Sessions.Open_At |
 | close_at | TIMESTAMP | Y | | ปิดรับเลือกวัน/เวลาสอบ (ช่วง 1) ≥ open_at | E.Exam_Sessions.Close_At |
 | files_close_at | TIMESTAMP | Y | | ปิดรับไฟล์ข้อสอบ (ช่วง 2) ≥ close_at | E.Exam_Sessions.Files_Close_At |
-| phase | VARCHAR(16) | N | | `collect/files/closed` ค่าที่ระบบสลับตามเวลา | E.Exam_Sessions.Phase |
+| phase | VARCHAR(16) | N | | `collect/files/closed` · E.Phase=`auto` → คำนวณจาก close_at/files_close_at ณ เวลาซิงก์ · E.Phase=`collect`/`files` → คงค่า (manual) · ว่าง → `collect` (manual) | E.Exam_Sessions.Phase |
 | phase_mode | VARCHAR(8) | N | | `auto/manual` ค่าเริ่ม `auto` | PR #1 `phaseMode` |
 | status | VARCHAR(16) | N | | `open/paused/closed` | E.Exam_Sessions.Status |
 
@@ -87,7 +87,7 @@
 | sec | VARCHAR(8) | N | UQ(3) | **ข้อความ** เติมศูนย์นำหน้าเป็น 3 หลัก (`001`) | Courses.Sec |
 | lab | VARCHAR(8) | N | UQ(4) | ข้อความ ว่างหรือ 0 ใช้ `000` ตามกติกาเดิมของ e-EXAM (ห้าม NULL เพื่อให้ UNIQUE ทำงาน) | Courses.Lab |
 | section_key | VARCHAR(64) | N | UQ | `{ปี}-{ภาค}:{รหัสวิชา}:{sec}:{lab}` สร้างโดย ETL ห้ามแก้มือ | C.Sections.Section_Key / E.Exam_Responses.Section_Key |
-| legacy_section_key | VARCHAR(64) | N | UQ | คีย์เดิมของ e-EXAM `{ภาค/ปี}\|{รหัสวิชา}\|{sec}\|{lab}` ใช้จับคู่ตอนย้ายและตอนเทียบผล (reconcile) | E.Schedules.Section_Key / E.Exam_Responses.Section_Key |
+| legacy_section_key | VARCHAR(64) | N | UQ | คีย์เดิมของ e-EXAM รูปภาค `{ภาค/ปี}\|{รหัสวิชา}\|{sec}\|{lab}` ใช้จับคู่ตอนย้ายและตอนเทียบผล (ตารางสอบเดิมนำหน้าด้วยรหัสรอบ `2/2569-MID\|...` ETL แปลงเป็นรูปภาคก่อนเทียบ) | E.Schedules.Section_Key / E.Exam_Responses.Section_Key |
 | course_type | VARCHAR(16) | Y | | ประเภทวิชา | Courses.Course_Type |
 | student_count | INT | N | | จำนวนนักศึกษาตามต้นทาง ≥ 0 | Courses.Students |
 | is_manual | TINYINT(1) | N | | 1 = คณะเพิ่มเอง ไม่ถูกล้างตอนซิงก์ | E.Manual_Sections.Active (มีแถว) |
@@ -151,7 +151,7 @@
 | end_time | TIME | N | | > start_time | E.Schedules.End_Time |
 | exam_mode | VARCHAR(8) | N | | `onsite/online` | E.Exam_Responses.Exam_Mode |
 | is_central | TINYINT(1) | N | | 1 = สอบรวมที่คณะจัด | C.Sections.Is_Central |
-| status | VARCHAR(12) | N | | `draft/locked/cancelled` | E.Schedules.Status |
+| status | VARCHAR(12) | N | | `draft/proposed/confirmed/locked/cancelled` · แปลงจาก E: `confirmed_by_registrar`→confirmed, `proposed`→proposed | E.Schedules.Status |
 | locked_by_person_id | ulid | Y | FK | | E.Schedules.Locked_By |
 | locked_at | TIMESTAMP | Y | | | E.Schedules.Locked_At |
 
@@ -225,7 +225,7 @@
 | section_instructors.match_method | email, name, alias, manual, none |
 | rooms.opener_side | ours, theirs |
 | exam_schedules.exam_mode | onsite, online |
-| exam_schedules.status | draft, locked, cancelled |
+| exam_schedules.status | draft, proposed, confirmed, locked, cancelled |
 | import_batches.status | running, ok, failed, partial |
 
 ## 15. กฎคุณภาพข้อมูล (ใช้ตรวจใน ETL และใน Laravel validation)

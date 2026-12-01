@@ -67,7 +67,7 @@ var CORE_ENUMS = {
   instructor_role: ['lecturer', 'co'],
   match_method: ['email', 'name', 'alias', 'manual', 'none'],
   exam_mode: ['onsite', 'online'],
-  schedule_status: ['draft', 'locked', 'cancelled'],
+  schedule_status: ['draft', 'proposed', 'confirmed', 'locked', 'cancelled'],
   batch_status: ['running', 'ok', 'failed', 'partial']
 };
 
