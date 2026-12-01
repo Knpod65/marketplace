@@ -70,7 +70,8 @@ t('planUpsert: insert / update / unchanged / soft delete / restore', () => {
   const by = Object.fromEntries(p.rows.map(r => [r.k, r]));
   assert.strictEqual(by.a.v, '2'); assert.strictEqual(by.a.id, 'A'); assert.strictEqual(by.a.created_at, 'T1');
   assert.strictEqual(by.b.deleted_at, 'T2'); assert.strictEqual(by.c.deleted_at, ''); assert.strictEqual(by.d.id, 'ID1');
-  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.stats)), { inserted: 1, updated: 1, unchanged: 0, removed: 1, restored: 1 });
+  const { inserted, updated, unchanged, removed, restored } = p.stats; assert.deepStrictEqual({ inserted, updated, unchanged, removed, restored }, { inserted: 1, updated: 1, unchanged: 0, removed: 1, restored: 1 });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.stats.changed)), { v: 1 });
 });
 t('planUpsert: การ์ดกันล้างข้อมูล', () => {
   const ex = Array.from({ length: 30 }, (_, i) => ({ id: 'I' + i, k: 'k' + i, v: '1', deleted_at: '' }));

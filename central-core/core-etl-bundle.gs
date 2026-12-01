@@ -285,7 +285,16 @@ function planUpsert(existing, incoming, opts) {
       out.push(fresh); st.inserted++;
       return;
     }
-    var changed = cmp.some(function (c) { return String(old[c] === undefined ? '' : old[c]) !== String(row[c] === undefined ? '' : row[c]); });
+    var diffs = cmp.filter(function (c) { return String(old[c] === undefined ? '' : old[c]) !== String(row[c] === undefined ? '' : row[c]); });
+    var changed = diffs.length > 0;
+    if (changed) {
+      // วินิจฉัย: คอลัมน์ไหนต่างบ่อย + ตัวอย่างค่า (เฉพาะคอลัมน์ที่ opts.sample อนุญาต เช่น วัน/เวลา ห้ามเอาชื่อคน)
+      st.changed = st.changed || {}; st.samples = st.samples || {};
+      diffs.forEach(function (c) {
+        st.changed[c] = (st.changed[c] || 0) + 1;
+        if (opts.sample && opts.sample(c) && !st.samples[c]) st.samples[c] = [String(old[c]).slice(0, 40), String(row[c]).slice(0, 40)];
+      });
+    }
     var revived = opts.softDelete && old.deleted_at;
     var next = {};
     Object.keys(old).forEach(function (c) { next[c] = old[c]; });
@@ -569,7 +578,8 @@ function syncCore(io, opts) {
     var plan = planUpsert(existing, incoming, {
       keyColumns: CORE_NATURAL_KEYS[table], compareColumns: compareColumnsFor_(table), now: now,
       newId: io.newId, softDelete: CORE_TABLES[table].softDelete, onMissing: removeMissing_(table),
-      dropMissing: !!DROP_MISSING_[table]
+      dropMissing: !!DROP_MISSING_[table],
+      sample: function (c) { return isTimestampColumn(c) || isDateColumn(c) || isTimeColumn(c); }
     });
     if (!dryRun) io.writeCore(table, plan.rows);
     report.tables[table] = plan.stats;

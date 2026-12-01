@@ -47,7 +47,8 @@ function syncCore(io, opts) {
     var plan = planUpsert(existing, incoming, {
       keyColumns: CORE_NATURAL_KEYS[table], compareColumns: compareColumnsFor_(table), now: now,
       newId: io.newId, softDelete: CORE_TABLES[table].softDelete, onMissing: removeMissing_(table),
-      dropMissing: !!DROP_MISSING_[table]
+      dropMissing: !!DROP_MISSING_[table],
+      sample: function (c) { return isTimestampColumn(c) || isDateColumn(c) || isTimeColumn(c); }
     });
     if (!dryRun) io.writeCore(table, plan.rows);
     report.tables[table] = plan.stats;
