@@ -3210,6 +3210,15 @@ function renderError(err) {
 var CENTRAL_EXAM_DATES = [];
 var WINDOW_MIN_DATE = '';
 var WINDOW_MAX_DATE = '';
+// ช่วงวันสอบที่เปิดให้อาจารย์เลือกเอง (1–29 ธ.ค. 2026 ครอบคลุมช่วง 1–11 และ 1–29)
+// วันสอบกลางที่ประกาศไว้ยังเลือกได้เสมอ แต่ไม่ใช่ข้อบังคับอีกต่อไป
+var EXAM_OPEN_MIN_ = '2026-12-01';
+var EXAM_OPEN_MAX_ = '2026-12-29';
+function examDateOk_(iso){
+  if (!iso) return false;
+  if (CENTRAL_EXAM_DATES.indexOf(iso) !== -1) return true;
+  return iso >= EXAM_OPEN_MIN_ && iso <= EXAM_OPEN_MAX_;
+}
 var state_lang = 'th';
 
 var L = {
@@ -3289,8 +3298,8 @@ var L = {
   optOtherLabel:       { th:'อื่น ๆ', en:'Other' },
   otherFieldLabel:     { th:'โปรดระบุรูปแบบ', en:'Please specify the format' },
   otherFieldPlaceholder:{ th:'เช่น สอบปากเปล่านัดหมายรายบุคคล', en:'e.g. individually scheduled oral exam' },
-  s1InfoNonCentral:    { th:'เลือกรูปแบบนี้แล้ว ระบบจะถือว่าขั้นตอนที่เหลือครบสมบูรณ์ให้อัตโนมัติ และเมื่อกด "ถัดไป" จะไปที่หน้าสรุปทันที',
-                          en:'With this format selected, the remaining steps are automatically marked complete — pressing "Next" will jump straight to the summary.' },
+  s1InfoNonCentral:    { th:'รูปแบบนี้เลือกวัน-เวลา แนบไฟล์ และระบุอุปกรณ์ได้ในขั้นตอนถัดไป · การแนบไฟล์ไม่บังคับ ส่งทีหลังได้',
+                          en:'You can set the date/time, attach files and list supplies in the next steps. Attaching files is optional — you can send them later.' },
 
   s2Title:             { th:'วันและเวลาสอบ', en:'Exam date and time' },
   endBeforeStart:      { th:'เวลาจบต้องหลังเวลาเริ่มสอบ', en:'The end time must be after the start time.' },
@@ -3301,7 +3310,7 @@ var L = {
   fieldStartLabel:     { th:'เวลาเริ่ม', en:'Start time' },
   fieldEndLabel:       { th:'เวลาสิ้นสุด', en:'End time' },
   timeSelectPlaceholder:{ th:'เลือกเวลา', en:'Select time' },
-  s2NoteTemplate:      { th:'นาทีเลือกได้เฉพาะ 00 หรือ 30 · ชั่วโมงเลือกได้ 08:00–18:00 · ต้องเลือกวันที่ตรงกับวันสอบกลางที่ประกาศไว้เท่านั้น (ไฮไลต์สีเหลืองในปฏิทิน) ระหว่าง {min} – {max} — Admin เป็นผู้กำหนดช่วงวันสอบ (กำหนดได้หลายช่วงแยกกัน เผื่อมีวันหยุดคั่นระหว่างกลาง)',
+  s2NoteTemplate:      { th:'นาทีเลือกได้เฉพาะ 00 หรือ 30 · เลือกวันสอบได้อิสระระหว่าง {min} – {max} (วันที่ไฮไลต์สีเหลืองคือวันสอบกลางที่ประกาศไว้ ไม่บังคับให้เลือกเฉพาะวันเหล่านั้น)',
                           en:'Minutes can only be 00 or 30 · Hours from 08:00–18:00 · The date must match an announced central exam day (highlighted in yellow) between {min} – {max} — the Admin sets these dates (as multiple separate ranges, to allow for holidays in between)' },
   backfillBtn:         { th:'↺ กลับไปใช้ตารางสอบกลาง', en:'↺ Use the central exam schedule' },
   toastBackfillOk:     { th:'ใช้ตารางสอบกลางเรียบร้อย', en:'Central exam schedule applied.' },
@@ -3309,7 +3318,8 @@ var L = {
   toastBackfillOutside:{ th:'วันสอบกลางของวิชานี้ ({date}) ไม่อยู่ในช่วงวันสอบที่ผู้ดูแลระบบกำหนดไว้ กรุณาติดต่อผู้ดูแลระบบ', en:'This course\'s central exam date ({date}) is outside the range the admin configured — please contact the admin.' },
   toastLoadFailed:     { th:'โหลดข้อมูลไม่สำเร็จ: {msg}', en:'Could not load the data: {msg}' },
   toastSaveFailed:     { th:'บันทึกไม่สำเร็จ: {msg}', en:'Could not save: {msg}' },
-  toastOutOfWindow:    { th:'วันนี้ไม่ใช่วันสอบกลางที่ถูกตั้งไว้ กรุณาเลือกวันที่ไฮไลต์สีเหลืองเท่านั้น', en:'This day is not a set central exam day — please choose one of the highlighted dates.' },
+  toastNotCentralDay:  { th:'วันนี้ไม่ใช่วันสอบกลางที่ประกาศไว้ แต่เลือกได้ — กรุณายืนยันให้ตรงกับที่ตกลงกับนักศึกษา', en:'This is not a published central exam day, but you may choose it — please confirm it matches what you agreed with students.' },
+  toastOutOfWindow:    { th:'วันนี้อยู่นอกช่วงที่เปิดให้เลือก (1–29 ธ.ค.) กรุณาเลือกวันในช่วงนี้', en:'This date is outside the open window (1–29 Dec) — please choose a date within it.' },
   calLegendCentral:    { th:'วันสอบกลาง', en:'Central exam day' },
   calLegendSelected:   { th:'วันที่เลือก', en:'Selected day' },
 
@@ -4137,7 +4147,7 @@ function openLecturerWizard(s) {
     
     // Open the calendar on the month that actually matters: the chosen date, else the
     // course's official exam date, else the first day of the admin's exam window.
-    var focusDate = w_state.draft.date || s.centralDate || WINDOW_MIN_DATE || '';
+    var focusDate = w_state.draft.date || EXAM_OPEN_MIN_;
     var focusParts = /^(\d{4})-(\d{2})-/.exec(String(focusDate));
     if (focusParts) {
       w_state.calYear = Number(focusParts[1]);
@@ -4195,30 +4205,31 @@ function wizardSteps2() { return state_lang==='en' ? [
 ];}
 
 function isCentral(){ return w_state.draft.examFormat === 'central'; }
+// 'ไม่มีสอบ' เป็นรูปแบบเดียวที่ข้ามขั้น 2–4 · รูปแบบอื่นเลือกวัน/เวลาและแนบไฟล์ได้ทั้งหมด
+function skipsDetails_(){ return w_state.draft.examFormat === 'no_exam'; }
+// ตารางกลาง / ออนไลน์ / อื่น ๆ ต้องระบุวัน-เวลา · 'จัดเอง' ระบุหรือไม่ก็ได้
+function needsDate_(){ var f = w_state.draft.examFormat; return f === 'central' || f === 'online' || f === 'other'; }
 
 function stepComplete(n){
   var x = w_state.draft;
   if (n === 1) return !!x.examFormat && (x.examFormat!=='other' || !!x.examFormatOther);
-  if (!isCentral() && x.examFormat) return true; // non-central: steps 2-4 auto-complete
+  if (x.examFormat === 'no_exam') return true; // ไม่มีสอบ: ข้ามขั้น 2-4
   if (n === 2) {
+    if (!needsDate_() && !x.date && !x.start && !x.end) return true;   // จัดเอง: ไม่ระบุวันก็ได้
     if (!(x.date && x.start && x.end && x.end > x.start)) return false;
     // รอบที่ 2 ใช้วันที่ล็อกไว้แล้ว ไม่ต้องอยู่ในช่วงวันสอบที่ปฏิทินเปิดให้เลือก
-    return isFileRound_() ? true : CENTRAL_EXAM_DATES.indexOf(x.date) !== -1;
+    return isFileRound_() ? true : examDateOk_(x.date);
   }
   if (n === 3) {
-    if (!x.fileMode) return false;
-    if (x.uploading) return false;   // ยังอัปโหลดไม่เสร็จ ยังไปต่อไม่ได้
-    if (x.fileMode === 'self' || x.fileMode === 'later') return true;
-    if (sharedSectionsFilled_(x)) return true;
-    // นับเฉพาะไฟล์ที่เซิร์ฟเวอร์ยืนยันแล้วว่ามีจริง (มี id) ไฟล์ที่ยังอยู่แค่ในเบราว์เซอร์
-    // ไม่นับ -- เดิมนับด้วย ทำให้ขั้นตอนขึ้นเครื่องหมายถูกทั้งที่ระบบยังไม่มีไฟล์
-    return x.files.some(function(f){ return !!f.id; });
+    // การแนบไฟล์ไม่บังคับ: ไม่เลือกวิธีส่ง / ไม่แนบไฟล์ก็ไปต่อได้ (ส่งทีหลังได้)
+    // รอเฉพาะตอนที่ยังอัปโหลดไม่เสร็จ
+    return !x.uploading;
   }
   if (n === 4) {
     var m = x.materials;
     if (m.none) return true;
     var any = m.scratchPaper || m.answerBooklet || m.bubbleSheet || m.other;
-    if (!any) return false;
+    if (!any) return true;   // ไม่บังคับตอบ: ไม่เลือกอะไรเลยถือว่าไม่ใช้
     if (m.scratchPaper && !m.scratchPaperQty) return false;
     if (m.answerBooklet && !m.answerBookletQty) return false;
     if (m.other && (!m.otherLabel || !m.otherQty)) return false;
@@ -4234,17 +4245,17 @@ function stepComplete(n){
  */
 function stepDone(n){
   if (!stepComplete(n)) return false;
-  if (n === 2 && isCentral() && !w_state.draft.dateConfirmed) return false;
+  if (n === 2 && needsDate_() && !w_state.draft.dateConfirmed) return false;
   return true;
 }
 
 function confirmDateIfOnStep2_(){
-  if (w_state && w_state.step === 2 && isCentral() && stepComplete(2)) w_state.draft.dateConfirmed = true;
+  if (w_state && w_state.step === 2 && !skipsDetails_() && stepComplete(2)) w_state.draft.dateConfirmed = true;
 }
 
 function goStep(n){
   if (n > 1 && !stepComplete(1)) { showToast2(tr('toastNeedFormat'), 'error'); return; }
-  if (!isCentral() && w_state.draft.examFormat && n>1 && n<5) { n = 5; } // non-central jumps straight to summary
+  if (skipsDetails_() && n>1 && n<5) { n = 5; } // ไม่มีสอบ: ไปหน้าสรุปเลย
   w_state.step = n; renderWizardScreen2();
 }
 
@@ -4313,7 +4324,7 @@ function renderWizardScreen2() {
   wizardSteps2().forEach(function(item, idx){
     var n = idx+1;
     var locked = n>1 && !stepComplete(1);
-    var lockedNonCentral = n>1 && n<5 && w.draft.examFormat && !isCentral();
+    var lockedNonCentral = n>1 && n<5 && w.draft.examFormat === 'no_exam';
     var classes = 'wizard-step' + (w.step===n?' active':'') + (stepDone(n) && w.step!==n ? ' done':'');
     
     var bg = 'transparent', color = 'inherit', numBg = '#e9eef9', numColor = '#28406f';
@@ -4364,7 +4375,7 @@ var SAVE_BTN_ICON_ = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" st
 function wizardPayload_(draftStep) {
   var d = w_state.draft;
   var central = (WIZARD_FORMAT_TO_MODE_[d.examFormat] || d.examFormat) === 'central';
-  var dateConfirmed = central && !!d.dateConfirmed && !!d.date;
+  var dateConfirmed = d.examFormat !== 'no_exam' && !!d.date && (!!d.dateConfirmed || !needsDate_());
   var mat = d.materials || {};
   var materialsAnswered = !!(mat.none || mat.scratchPaper || mat.answerBooklet || mat.bubbleSheet || mat.other);
   return {
@@ -4591,7 +4602,7 @@ function step1(x){
     ta.querySelector('input').addEventListener('input', function(e){ x.examFormatOther=e.target.value; refreshNextButton(); });
     box.appendChild(ta);
   }
-  if (x.examFormat && x.examFormat!=='central') {
+  if (x.examFormat && x.examFormat!=='central' && x.examFormat!=='no_exam') {
     box.appendChild(el('<div class="wizard-note info" style="padding:12px 13px;border:1px solid #dbe3f3;border-radius:13px;background:#f4f7fc;color:#1e2f56;font-size:.83rem;margin-top:14px;margin-bottom:14px">' + tr('s1InfoNonCentral') + '</div>'));
   }
   box.appendChild(wizardActions(1, x.examFormat && (x.examFormat!=='other'||x.examFormatOther)));
@@ -4654,14 +4665,14 @@ function step2(x){
   if (x.start && x.end && x.end <= x.start) {
     box.appendChild(el('<p role="alert" style="margin:-4px 0 12px;color:#a03030;font-size:.84rem">' + tr('endBeforeStart') + '</p>'));
   }
-  box.appendChild(el('<div class="wizard-note" style="padding:12px 13px;border:1px solid #efd4bd;border-radius:13px;background:#fff1e4;color:#70441f;font-size:.83rem;margin-bottom:14px">' + trf('s2NoteTemplate', {min:fmtDate(WINDOW_MIN_DATE), max:fmtDate(WINDOW_MAX_DATE)}) + '</div>'));
+  box.appendChild(el('<div class="wizard-note" style="padding:12px 13px;border:1px solid #efd4bd;border-radius:13px;background:#fff1e4;color:#70441f;font-size:.83rem;margin-bottom:14px">' + trf('s2NoteTemplate', {min:fmtDate(EXAM_OPEN_MIN_), max:fmtDate(EXAM_OPEN_MAX_)}) + '</div>'));
 
   var backfill = el('<button type="button" class="btn-secondary" style="margin-top:4px;padding:10px 16px;border:1px solid #ccd3e2;border-radius:11px;background:#fff;color:#28406f;font-weight:700;font-size:.86rem;cursor:pointer">' + tr('backfillBtn') + '</button>');
   backfill.addEventListener('click', function(){
     // The slot imported from opencourse / the registrar PDF for this very section.
     var sec = w_state.section || {};
     if (!sec.centralDate) { showToast2(tr('toastBackfillNone'), 'error'); return; }
-    if (CENTRAL_EXAM_DATES.indexOf(sec.centralDate) === -1) {
+    if (!examDateOk_(sec.centralDate)) {
       showToast2(trf('toastBackfillOutside', {date: fmtDate(sec.centralDate)}), 'error');
       return;
     }
@@ -4674,13 +4685,14 @@ function step2(x){
 
   box.querySelector('#w-date').addEventListener('change', function(e){
     var v = e.target.value.trim();
-    if (v && CENTRAL_EXAM_DATES.indexOf(v)===-1) { showToast2(tr('toastOutOfWindow'), 'error'); return; }
+    if (v && !examDateOk_(v)) { showToast2(tr('toastOutOfWindow'), 'error'); return; }
+    if (v && CENTRAL_EXAM_DATES.indexOf(v) === -1) showToast2(tr('toastNotCentralDay'), 'ok');
     x.date = v; renderWizardScreen2();
   });
   box.querySelector('#w-start').addEventListener('change', function(e){ x.start=e.target.value; renderWizardScreen2(); });
   box.querySelector('#w-end').addEventListener('change', function(e){ x.end=e.target.value; renderWizardScreen2(); });
 
-  box.appendChild(wizardActions(2, x.date && x.start && x.end && CENTRAL_EXAM_DATES.indexOf(x.date)!==-1));
+  box.appendChild(wizardActions(2, stepComplete(2)));
   return box;
 }
 
@@ -4707,7 +4719,7 @@ function renderCalendar(x){
     var bg = '#fbfbfd', color = '#3c4560', weight = 'normal', border = '1px solid transparent';
     var disabled = false;
     
-    if (iso < WINDOW_MIN_DATE || iso > WINDOW_MAX_DATE) { disabled=true; bg='#fbfbfd'; color='rgba(60,69,96,0.3)'; }
+    if (!examDateOk_(iso)) { disabled=true; bg='#fbfbfd'; color='rgba(60,69,96,0.3)'; }
     if (CENTRAL_EXAM_DATES.indexOf(iso) !== -1) { bg='#fff2dc'; color='#70441f'; weight='700'; }
     if (x.date === iso) { bg='linear-gradient(135deg,#33518c,#1e2f56)'; color='#fff'; weight='700'; }
     
@@ -4715,14 +4727,15 @@ function renderCalendar(x){
     // เลือกได้เท่านั้นที่รับโฟกัส (roving tabindex) ไม่งั้นต้องกด Tab ผ่าน 30 ปุ่ม
     var selected = (x.date === iso);
     var isCentralDay = CENTRAL_EXAM_DATES.indexOf(iso) !== -1;
-    var dayLabel = fmtDate(iso) + (isCentralDay ? '' : ' — ' + tr('calNotAvailableDay'));
+    var dayLabel = fmtDate(iso) + (examDateOk_(iso) ? '' : ' — ' + tr('calNotAvailableDay'));
     var cell = el('<button type="button" class="' + cls + '" data-iso="' + iso + '"' +
       ' role="gridcell" aria-label="' + esc(dayLabel) + '" aria-pressed="' + (selected ? 'true' : 'false') + '"' +
       ' tabindex="' + (selected || (!x.date && d === 1) ? '0' : '-1') + '"' +
-      (disabled || !isCentralDay ? ' aria-disabled="true"' : '') +
+      (disabled ? ' aria-disabled="true"' : '') +
       ' style="position:relative;aspect-ratio:1;display:grid;place-items:center;border-radius:9px;border:' + border + ';font-size:.8rem;background:' + bg + ';color:' + color + ';font-weight:' + weight + ';cursor:' + (disabled?'default':'pointer') + '">' + d + '</button>');
     if(!disabled) cell.addEventListener('click', function(iso){ return function(){ 
-      if (CENTRAL_EXAM_DATES.indexOf(iso)===-1) { showToast2(tr('toastOutOfWindow'), 'error'); return; }
+      if (!examDateOk_(iso)) { showToast2(tr('toastOutOfWindow'), 'error'); return; }
+      if (CENTRAL_EXAM_DATES.indexOf(iso) === -1) showToast2(tr('toastNotCentralDay'), 'ok');
       x.date = iso; renderWizardScreen2(); 
     }; }(iso));
     grid.appendChild(cell);
@@ -5103,8 +5116,8 @@ function buildSummaryDl(w){
   // คำตอบจากแบบฟอร์มเดิมที่แบบฟอร์มนี้ไม่ได้ถาม -- แสดงไว้ให้เห็นว่ายังอยู่ ไม่ได้หายไป
   var sec = w.section || {};
   if (sec._legacyExamType) row(tr('dtLegacyExamType'), esc(sec._legacyExamType));
-  if (isCentral() && x.date) row(tr('dtDateTime'), fmtDate(x.date) + ' &nbsp;' + esc(x.start) + '–' + esc(x.end));
-  if (isCentral() && sec._scheduleChangeReason) row(tr('dtScheduleReason'), esc(sec._scheduleChangeReason));
+  if (!skipsDetails_() && x.date) row(tr('dtDateTime'), fmtDate(x.date) + ' &nbsp;' + esc(x.start) + '–' + esc(x.end));
+  if (!skipsDetails_() && sec._scheduleChangeReason) row(tr('dtScheduleReason'), esc(sec._scheduleChangeReason));
   if (x.fileMode === 'self') row(tr('dtFiles'), esc(tr('summaryFilesSelfBring')));
   else if (x.fileMode === 'later') row(tr('dtFiles'), esc(tr('summaryFilesLater')));
   else if (x.fileMode === 'shared') row(tr('dtFiles'), esc(trf('summaryFilesSharedTemplate', {sections: x.sharedSections || '-'})));
@@ -5130,9 +5143,9 @@ function step5(w){
   box.appendChild(buildSummaryDl(w));
 
   var actions = el('<div class="wizard-actions" style="position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:20px -22px -22px;padding:13px 22px;border-top:1px solid #e2e6ef;background:rgba(255,255,255,.96)"><button type="button" class="btn-ghost" style="border:0;border-radius:11px;font-weight:700;font-size:.86rem;background:transparent;color:#28406f;text-decoration:underline;padding:8px 4px;cursor:pointer">‹ ' + tr('backBtnLabel') + '</button><button type="button" class="btn-primary" style="border:0;border-radius:11px;font-weight:700;padding:10px 16px;font-size:.86rem;background:linear-gradient(135deg,#33518c,#1e2f56);color:#fff;box-shadow:0 8px 16px rgba(51,81,140,.18);cursor:pointer">' + tr('submitBtn') + '</button></div>');
-  actions.querySelector('.btn-ghost').addEventListener('click', function(){ goStep(isCentral()?4:1); });
+  actions.querySelector('.btn-ghost').addEventListener('click', function(){ goStep(skipsDetails_()?1:4); });
   actions.querySelector('.btn-primary').addEventListener('click', function(){
-    if (isCentral() && !stepDone(2)) { showToast2(tr('toastConfirmDateFirst'), 'error'); goStep(2); return; }
+    if (needsDate_() && !stepDone(2)) { showToast2(tr('toastConfirmDateFirst'), 'error'); goStep(2); return; }
     var btn = this;
     btn.disabled = true;
     btn.innerHTML = '<span style="width:12px;height:12px;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;display:inline-block;animation:min-spin .8s linear infinite"></span> ' + (state_lang==='en'?'Submitting...':'กำลังส่งข้อมูล...');
@@ -5203,7 +5216,7 @@ function coverTerm_(){
 function coverPayload_(lang, w) {
   var s = w.section, x = w.draft;
   var term = coverTerm_();
-  var hasDate = isCentral() && x.date;
+  var hasDate = !skipsDetails_() && x.date;
   var dateLine;
   if (lang === 'en') {
     var d = hasDate ? new Date(x.date + 'T00:00:00') : null;
