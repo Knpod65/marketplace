@@ -1,0 +1,144 @@
+// รัน: TZ=Asia/Bangkok node central-core/test.js   (ไม่ต้องติดตั้งอะไร)  ข้อมูลทั้งหมดเป็นข้อมูลสมมติ
+process.env.TZ = 'Asia/Bangkok';
+const vm = require('vm'), fs = require('fs'), path = require('path'), assert = require('assert');
+const ctx = { console, JSON, Date, Math };
+vm.createContext(ctx);
+['Schema.gs', 'Transform.gs', 'Build.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
+const R = vm.runInContext('({newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
+let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
+const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
+
+// ---------- schema ↔ dictionary ----------
+t('ทุกตารางมี id หรือ key เป็นคอลัมน์แรก และไม่มีคอลัมน์ซ้ำ', () => {
+  for (const [k, d] of Object.entries(R.CORE_TABLES)) {
+    assert.ok(d.columns[0] === 'id' || d.columns[0] === 'key', k);
+    assert.strictEqual(new Set(d.columns).size, d.columns.length, k);
+    if (d.softDelete) assert.ok(d.columns.includes('deleted_at'), k + ' deleted_at');
+    assert.ok(d.columns.every(c => /^[a-z][a-z0-9_]*$/.test(c)), k + ' snake_case');
+  }
+});
+t('คีย์ธรรมชาติอ้างคอลัมน์ที่มีจริง', () => {
+  for (const [k, cols] of Object.entries(R.CORE_NATURAL_KEYS)) cols.forEach(c => assert.ok(R.CORE_TABLES[k].columns.includes(c), k + '.' + c));
+});
+t('ตารางใน dictionary ตรงกับ schema (ชื่อคอลัมน์ตัวหนาในหัวข้อ)', () => {
+  const md = fs.readFileSync(path.join(__dirname, '../docs/central-data-dictionary.md'), 'utf8');
+  for (const k of Object.keys(R.CORE_TABLES)) assert.ok(md.includes(k), 'dictionary ไม่มี ' + k);
+});
+
+// ---------- helper ----------
+t('ULID: 26 ตัว เรียงตามเวลา', () => {
+  const a = R.newUlid(1700000000000, () => 0.1), b = R.newUlid(1700000001000, () => 0.1);
+  assert.strictEqual(a.length, 26); assert.ok(a < b); assert.ok(/^[0-9A-HJKMNP-TV-Z]{26}$/.test(a));
+});
+t('normalizeSectionPart ตรงกับ e-EXAM', () => {
+  assert.strictEqual(R.normalizeSectionPart('1'), '001'); assert.strictEqual(R.normalizeSectionPart(''), '000');
+  assert.strictEqual(R.normalizeSectionPart('0'), '000'); assert.strictEqual(R.normalizeSectionPart('A<b>'), 'Ab');
+  assert.strictEqual(R.normalizeSectionPart(' 12 '), '012');
+});
+t('คีย์ตอน: core และ legacy', () => {
+  const term = R.parseTermId('2/2569');
+  assert.strictEqual(R.coreSectionKey(term, '900101', 1, ''), '2569-2:900101:001:000');
+  assert.strictEqual(R.legacySectionKey('2/2569', '900101', 1, ''), '2/2569|900101|001|000');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(R.parseLegacySectionKey('2/2569|900101|001|000'))), { termId: '2/2569', courseCode: '900101', sec: '001', lab: '000' });
+  assert.strictEqual(R.parseLegacySectionKey('bad'), null);
+});
+t('รหัสรอบ', () => { assert.strictEqual(R.parseRoundId('2/2569-MID').code, '2569-2-MID'); assert.strictEqual(R.parseRoundId('x'), null); });
+t('กัน formula injection', () => {
+  assert.strictEqual(R.neutralizeFormula('=IMPORTXML(1)'), "'=IMPORTXML(1)"); assert.strictEqual(R.neutralizeFormula('+66123'), '+66123');
+  assert.strictEqual(R.neutralizeFormula('-5'), '-5'); assert.strictEqual(R.neutralizeFormula('ปกติ'), 'ปกติ');
+});
+t('วัน/เวลา: ไปกลับไม่เพี้ยนวัน (เที่ยงคืนไทย)', () => {
+  const d = R.textToCell('exam_date', '2026-12-11'); assert.strictEqual(R.cellToText('exam_date', d, fmt), '2026-12-11');
+  assert.strictEqual(R.cellToText('start_time', new Date(1899, 11, 30, 9, 5), fmt), '09:05');
+  assert.strictEqual(R.cellToText('start_time', '9:05', fmt), '09:05');
+  const ts = R.textToCell('open_at', '2026-12-11T16:59:00.000Z'); assert.strictEqual(R.cellToText('open_at', ts, fmt), '2026-12-11T16:59:00.000Z');
+});
+t('หัวคอลัมน์ตรวจตามชื่อ ไม่ตามตำแหน่ง', () => {
+  assert.deepStrictEqual(R.missingHeaders(['b', 'a', 'x'], ['a', 'b']), []); assert.deepStrictEqual(R.missingHeaders(['a'], ['a', 'b']), ['b']);
+});
+
+// ---------- planUpsert ----------
+const base = (o = {}) => Object.assign({ keyColumns: ['k'], compareColumns: ['v'], now: 'T2', newId: (() => { let i = 0; return () => 'ID' + (++i); })(), softDelete: true }, o);
+t('planUpsert: insert / update / unchanged / soft delete / restore', () => {
+  const ex = [{ id: 'A', k: 'a', v: '1', created_at: 'T1', updated_at: 'T1', deleted_at: '' }, { id: 'B', k: 'b', v: '1', created_at: 'T1', updated_at: 'T1', deleted_at: '' },
+    { id: 'C', k: 'c', v: '1', created_at: 'T1', updated_at: 'T1', deleted_at: 'T0' }];
+  const rm = (r, now) => Object.assign({}, r, { deleted_at: now });
+  const p = R.planUpsert(ex, [{ k: 'a', v: '2' }, { k: 'c', v: '1' }, { k: 'd', v: '9' }], base({ onMissing: rm, guard: { minRatio: 0, minRows: 99 } }));
+  const by = Object.fromEntries(p.rows.map(r => [r.k, r]));
+  assert.strictEqual(by.a.v, '2'); assert.strictEqual(by.a.id, 'A'); assert.strictEqual(by.a.created_at, 'T1');
+  assert.strictEqual(by.b.deleted_at, 'T2'); assert.strictEqual(by.c.deleted_at, ''); assert.strictEqual(by.d.id, 'ID1');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.stats)), { inserted: 1, updated: 1, unchanged: 0, removed: 1, restored: 1 });
+});
+t('planUpsert: การ์ดกันล้างข้อมูล', () => {
+  const ex = Array.from({ length: 30 }, (_, i) => ({ id: 'I' + i, k: 'k' + i, v: '1', deleted_at: '' }));
+  assert.throws(() => R.planUpsert(ex, [{ k: 'k1', v: '1' }], base()), /กันไม่ให้ล้างข้อมูลดี/);
+});
+
+// ---------- ETL ทั้งสาย (ข้อมูลสมมติ) ----------
+const mkSrc = () => ({
+  Exam_Sessions: [{ Session_ID: '2/2569-MID', Term_ID: '2/2569', Session_Type: 'MID', Name: 'กลางภาค', Open_At: '2026-11-01T00:00:00.000Z', Close_At: '2026-12-11T16:59:00.000Z', Status: 'open', Phase: 'collect', Files_Close_At: '2026-12-29T16:59:00.000Z' }],
+  Courses_Import: [
+    { Session_ID: '2/2569', Course_Code: '900101', Sec: '1', Lab: '', Course_Type: 'T', Credits: '3', Students: '40', Course_Title: 'วิชาตัวอย่าง ก', Course_Tag: '' },
+    { Session_ID: '2/2569', Course_Code: '900101', Sec: '002', Lab: '000', Course_Type: 'T', Credits: '3', Students: '35', Course_Title: 'วิชาตัวอย่าง ก', Course_Tag: '' },
+    { Session_ID: '2/2569', Course_Code: '900202', Sec: '001', Lab: '000', Course_Type: 'T', Credits: '2', Students: '20', Course_Title: 'วิชาตัวอย่าง ข', Course_Tag: '' }],
+  Manual_Sections: [{ Section_Key: 'M1', Session_ID: '2/2569', Term_ID: '2/2569', Course_Code: '900303', Sec: '001', Lab: '000', Course_Title: 'ตอนเพิ่มเอง', Students: '10', Active: 'TRUE' }],
+  Section_Exclusions: [{ Section_Key: '2/2569|900202|001|000', Reason: 'ทดสอบ', Active: 'TRUE' }],
+  Contacts: [{ Email: 'Teacher.A@example.org', Name: 'อาจารย์ ตัวอย่าง', Unit: 'หน่วย 1', Mobile: '+66000000000', Type: 'faculty' }, { Email: 'bad-email', Name: 'x', Unit: '', Mobile: '', Type: '' }],
+  Registrations_Import: [
+    { Session_ID: '2/2569', Course_Code: '900101', Sec: '1', Lab: '', Instructor_Name_Raw: 'อาจารย์ ตัวอย่าง', Students_Count: '40', Co_Teach_Fraction: '1', Source_Role: 'Lecturer', Resolved_Email: 'teacher.a@example.org', Match_Method: 'email' },
+    { Session_ID: '2/2569', Course_Code: '900202', Sec: '1', Lab: '', Instructor_Name_Raw: 'ไม่พบชื่อ', Students_Count: '20', Co_Teach_Fraction: '0.5', Source_Role: 'Coinstructor', Resolved_Email: '', Match_Method: '' },
+    { Session_ID: '2/2569', Course_Code: '999999', Sec: '1', Lab: '', Instructor_Name_Raw: 'ตอนไม่มี', Students_Count: '1', Co_Teach_Fraction: '1', Source_Role: 'Lecturer', Resolved_Email: '', Match_Method: '' }],
+  Students_Import: [
+    { Session_ID: '2/2569', Student_ID: '6600000001', Name: 'นักศึกษา หนึ่ง', SName: 'หนึ่ง', Course_Code: '900101', Sec: '001', Lab: '000', Type_Regist: 'R', Major: 'สาขา ก' },
+    { Session_ID: '2/2569', Student_ID: '6600000001', Name: 'นักศึกษา หนึ่ง', SName: 'หนึ่ง', Course_Code: '900202', Sec: '001', Lab: '000', Type_Regist: 'R', Major: 'สาขา ก' },
+    { Session_ID: '2/2569', Student_ID: '6600000002', Name: 'นักศึกษา สอง', SName: 'สอง', Course_Code: '900101', Sec: '002', Lab: '000', Type_Regist: 'R', Major: 'สาขา ข' }],
+  Schedules: [{ Id: 'S1', Session_ID: '2/2569-MID', Section_Key: '2/2569|900101|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: '', Locked_At: '2026-12-12T03:00:00.000Z' },
+    { Id: 'S2', Session_ID: '2/2569-MID', Section_Key: '2/2569|111111|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: 'draft', Locked_At: '' }]
+});
+const mkIo = (src, core) => { let i = 0, writes = 0; return { readSource: n => JSON.parse(JSON.stringify(src[n])), readCore: tb => JSON.parse(JSON.stringify(core[tb] || [])),
+  writeCore: (tb, rows) => { writes++; core[tb] = JSON.parse(JSON.stringify(rows)); }, now: () => '2026-12-01T00:00:00.000Z', newId: () => 'ID' + String(++i).padStart(4, '0'), get writes() { return writes; } }; };
+
+t('ETL: dry run ไม่เขียนอะไร', () => {
+  const core = {}, io = mkIo(mkSrc(), core);
+  const rep = R.syncCore(io, { dryRun: true });
+  assert.strictEqual(io.writes, 0); assert.strictEqual(Object.keys(core).length, 0); assert.strictEqual(rep.tables.sections.inserted, 4);
+});
+const core = {}, src = mkSrc(), io1 = mkIo(src, core);
+const rep = R.syncCore(io1, { dryRun: false });
+const js = x => JSON.parse(JSON.stringify(x));
+t('ETL: ผลการซิงก์ครั้งแรก', () => {
+  assert.strictEqual(core.terms.length, 1); assert.strictEqual(core.terms[0].academic_year, '2569');
+  assert.strictEqual(core.courses.length, 3); assert.strictEqual(core.sections.length, 4);
+  const s = Object.fromEntries(core.sections.map(r => [r.section_key, r]));
+  assert.ok(s['2569-2:900101:001:000']); assert.strictEqual(s['2569-2:900101:001:000'].legacy_section_key, '2/2569|900101|001|000');
+  assert.strictEqual(s['2569-2:900202:001:000'].is_excluded, '1'); assert.strictEqual(s['2569-2:900303:001:000'].is_manual, '1');
+  assert.strictEqual(core.persons.length, 1); assert.strictEqual(core.persons[0].email, 'teacher.a@example.org');
+  assert.strictEqual(core.students.length, 2); assert.strictEqual(core.enrollments.length, 3);
+  assert.strictEqual(core.section_instructors.length, 2); assert.strictEqual(core.section_instructors.filter(r => r.person_id === '').length, 1);
+  assert.strictEqual(core.exam_rounds[0].code, '2569-2-MID'); assert.strictEqual(core.exam_schedules.length, 1);
+  assert.strictEqual(core.exam_schedules[0].status, 'locked');
+  assert.strictEqual(core.import_batches.length, 1); assert.strictEqual(core.audit_logs.length, 1);
+  assert.strictEqual(rep.rejectedCount, 2); assert.strictEqual(core.import_batches[0].status, 'partial');
+});
+t('ETL: FK ทุกตัวชี้ id ที่มีจริง', () => {
+  const ids = tb => new Set(core[tb].map(r => r.id));
+  core.sections.forEach(r => { assert.ok(ids('terms').has(r.term_id)); assert.ok(ids('courses').has(r.course_id)); });
+  core.enrollments.forEach(r => { assert.ok(ids('sections').has(r.section_id)); assert.ok(ids('students').has(r.student_id)); });
+  core.exam_schedules.forEach(r => { assert.ok(ids('exam_rounds').has(r.exam_round_id)); assert.ok(ids('sections').has(r.section_id)); });
+});
+t('ETL: ซิงก์ซ้ำชุดเดิมได้ผลเท่าเดิม (idempotent) id ไม่เปลี่ยน', () => {
+  const before = js(core);
+  const rep2 = R.syncCore(mkIo(src, core), { dryRun: false });
+  ['terms', 'courses', 'sections', 'persons', 'students', 'enrollments', 'section_instructors', 'exam_rounds', 'exam_schedules'].forEach(tb => {
+    assert.deepStrictEqual(js(core[tb]), before[tb], tb);
+    const s = rep2.tables[tb]; assert.ok(s.inserted === 0 && s.updated === 0 && s.removed === 0, tb + ' ' + JSON.stringify(s));
+  });
+});
+t('ETL: ต้นทางเปลี่ยน -> update/soft delete แต่ตอนที่เพิ่มเองไม่ถูกลบ', () => {
+  const s2 = mkSrc(); s2.Courses_Import = [s2.Courses_Import[0]]; s2.Courses_Import[0].Students = '41'; s2.Manual_Sections = [];
+  const r = R.syncCore(mkIo(s2, core), { dryRun: false });
+  const by = Object.fromEntries(core.sections.map(x => [x.section_key, x]));
+  assert.strictEqual(by['2569-2:900101:001:000'].student_count, '41'); assert.strictEqual(by['2569-2:900101:002:000'].deleted_at !== '', true);
+  assert.strictEqual(by['2569-2:900303:001:000'].deleted_at, '', 'ตอนที่เพิ่มเองต้องคงอยู่'); assert.strictEqual(r.tables.sections.updated, 1);
+});
+console.log('\nผ่านทั้งหมด ' + n + ' เคส');

@@ -85,8 +85,9 @@
 | term_id | ulid | N | FK, UQ(1) | | O.Courses.Session_ID → terms |
 | course_id | ulid | N | FK, UQ(2) | | O.Courses.Course_Code → courses |
 | sec | VARCHAR(8) | N | UQ(3) | **ข้อความ** เติมศูนย์นำหน้าเป็น 3 หลัก (`001`) | Courses.Sec |
-| lab | VARCHAR(8) | N | UQ(4) | ข้อความ ว่างใช้ `''` (ห้าม NULL เพื่อให้ UNIQUE ทำงาน) | Courses.Lab |
+| lab | VARCHAR(8) | N | UQ(4) | ข้อความ ว่างหรือ 0 ใช้ `000` ตามกติกาเดิมของ e-EXAM (ห้าม NULL เพื่อให้ UNIQUE ทำงาน) | Courses.Lab |
 | section_key | VARCHAR(64) | N | UQ | `{ปี}-{ภาค}:{รหัสวิชา}:{sec}:{lab}` สร้างโดย ETL ห้ามแก้มือ | C.Sections.Section_Key / E.Exam_Responses.Section_Key |
+| legacy_section_key | VARCHAR(64) | N | UQ | คีย์เดิมของ e-EXAM `{ภาค/ปี}\|{รหัสวิชา}\|{sec}\|{lab}` ใช้จับคู่ตอนย้ายและตอนเทียบผล (reconcile) | E.Schedules.Section_Key / E.Exam_Responses.Section_Key |
 | course_type | VARCHAR(16) | Y | | ประเภทวิชา | Courses.Course_Type |
 | student_count | INT | N | | จำนวนนักศึกษาตามต้นทาง ≥ 0 | Courses.Students |
 | is_manual | TINYINT(1) | N | | 1 = คณะเพิ่มเอง ไม่ถูกล้างตอนซิงก์ | E.Manual_Sections.Active (มีแถว) |
