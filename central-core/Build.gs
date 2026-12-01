@@ -219,10 +219,12 @@ function buildRooms(pubRows) {
 }
 
 /**
- * ที่นั่ง: ผูกแต่ละแถวของ PUB เข้ากับ exam_schedule ด้วย (รอบ, รหัสวิชา, ตอน) — PUB ไม่มี lab จึงถ้าตรงหลาย lab
- * ใช้วัน-เวลาในแถวช่วยตัดสิน ถ้ายังกำกวมจะปฏิเสธ (ไม่เดา)
- * ctx.findSchedule(roundCode, course, sec, date, start) -> {id}|{ambiguous:true}|null
- * ctx.studentId(code)  ctx.roomId(code)
+ * ที่นั่ง: เก็บ "วัน-เวลา-ห้องที่ประกาศแก่นักศึกษาจริง" ไว้กับที่นั่งเอง (exam_date/start_time/end_time) เพราะอาจต่างจาก
+ * ตารางสอบทางการของ e-EXAM (ยังเป็น proposed หรือสอบสั้นกว่าช่อง) — ผูกกับตอนด้วย (ภาค, รหัสวิชา, ตอน)
+ * PUB ไม่มี lab: ถ้าตรงหลายตอน (หลาย lab) เลือกตอนที่มีตารางสอบในรอบนั้น แล้วใช้วัน-เวลาตัดสิน ถ้ายังกำกวมจะปฏิเสธ (ไม่เดา)
+ * exam_schedule_id ว่างได้ (ตอนที่ยังไม่มีตารางทางการ)
+ * ctx.roundId(code)  ctx.studentId(code)  ctx.roomId(code)
+ * ctx.findSections(termText, course, sec) -> [{id, hasSchedule(roundCode)->{id,date,start}|null}]
  * คืน rejected เป็นข้อความรวมนับ ไม่ระบุรหัสนักศึกษา
  */
 function buildSeats(pubRows, ctx) {
@@ -231,17 +233,31 @@ function buildSeats(pubRows, ctx) {
   pubRows.forEach(function (r) {
     var rd = parseRoundId(r.exam_round_id), code = normalizeText(r.course_code), sec = normalizeSectionPart(r.sec);
     if (!rd) { reject('seat: exam_round_id ไม่ถูกต้อง "' + normalizeText(r.exam_round_id) + '"'); return; }
+    var rid = ctx.roundId(rd.code);
+    if (!rid) { reject('seat: ไม่พบรอบสอบ ' + rd.code + ' ใน Core'); return; }
     var stid = ctx.studentId(normalizeText(r.student_id));
     if (!stid) { reject('seat: ไม่พบนักศึกษาใน Core (รอบ ' + rd.code + ')'); return; }
-    var rid = ctx.roomId(normalizeText(r.room_code));
-    if (!rid) { reject('seat: ไม่พบห้อง "' + normalizeText(r.room_code) + '"'); return; }
-    var sch = ctx.findSchedule(rd.code, code, sec, normalizeDateText(r.exam_date), cellToText('start_time', r.start_time, null));
-    if (!sch) { reject('seat: ไม่พบตารางสอบของ ' + rd.code + ' ' + code + ' ตอน ' + sec); return; }
-    if (sch.ambiguous) { reject('seat: ตารางสอบกำกวม (หลาย lab) ' + rd.code + ' ' + code + ' ตอน ' + sec); return; }
-    var k = sch.id + '|' + stid;
-    if (seen[k]) { reject('seat: ซ้ำ (นักศึกษาคนเดียวกัน ตารางสอบเดียวกัน)'); return; }
+    var room = ctx.roomId(normalizeText(r.room_code));
+    if (!room) { reject('seat: ไม่พบห้อง "' + normalizeText(r.room_code) + '"'); return; }
+    var date = normalizeDateText(r.exam_date), start = cellToText('start_time', r.start_time, null), end = cellToText('end_time', r.end_time, null);
+    var cands = ctx.findSections(rd.termId, code, sec);
+    var label = rd.code + ' ' + code + ' ตอน ' + sec;
+    if (!cands.length) { reject('seat: ไม่พบตอนใน Core ' + label); return; }
+    if (cands.length > 1) {
+      var withSch = cands.filter(function (c) { return c.schedule(rd.code); });
+      if (withSch.length >= 1) cands = withSch;
+      if (cands.length > 1) {
+        var byTime = cands.filter(function (c) { var x = c.schedule(rd.code); return x && x.date === date && x.start === start; });
+        if (byTime.length) cands = byTime;
+      }
+      if (cands.length > 1) { reject('seat: ตอนกำกวม (หลาย lab) ' + label); return; }
+    }
+    var sch = cands[0].schedule(rd.code);
+    var k = rid + '|' + cands[0].id + '|' + stid;
+    if (seen[k]) { reject('seat: ซ้ำ (นักศึกษาคนเดียวกัน ตอนเดียวกัน รอบเดียวกัน)'); return; }
     seen[k] = true;
-    out.push({ exam_schedule_id: sch.id, student_id: stid, room_id: rid, seat_no: '' });
+    out.push({ exam_round_id: rid, section_id: cands[0].id, student_id: stid, room_id: room, exam_date: date, start_time: start, end_time: end,
+      exam_schedule_id: sch ? sch.id : '', seat_no: '' });
   });
   return { rows: out, rejectedRows: rejN, rejected: Object.keys(rej).map(function (m) { return m + ' × ' + rej[m] + ' แถว'; }) };
 }

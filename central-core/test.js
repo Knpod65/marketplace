@@ -211,10 +211,13 @@ const withPub = () => { const c = {}, rep = R.syncCore(mkIo(mkSrc(), c, mkPub())
 t('PUB: สร้างห้อง (ห้องคณะอื่นถูกทำเครื่องหมายยืม) และผูกที่นั่งกับตารางสอบ', () => {
   const { c, rep } = withPub();
   assert.strictEqual(c.rooms.length, 2); const ecb = c.rooms.find(r => r.room_code.startsWith('ECB')); assert.strictEqual(ecb.is_borrowed, '1'); assert.strictEqual(ecb.owner_faculty, 'เศรษฐศาสตร์');
-  assert.strictEqual(c.exam_seat_assignments.length, 2, JSON.stringify(rep.tables.exam_seat_assignments));
-  const txt = JSON.stringify(rep.rejected); assert.ok(txt.includes('ไม่พบตารางสอบ') && txt.includes('ไม่พบนักศึกษา'));
+  // 3 ที่นั่งเข้า (รวมตอน 002 ที่ยังไม่มีตารางสอบทางการ) 1 แถวถูกปฏิเสธ (ไม่พบนักศึกษา)
+  assert.strictEqual(c.exam_seat_assignments.length, 3, JSON.stringify(rep.tables.exam_seat_assignments));
+  const txt = JSON.stringify(rep.rejected); assert.ok(txt.includes('ไม่พบนักศึกษา') && !txt.includes('ไม่พบตารางสอบ'));
   ['6600000001', '6600000002', 'NOPE00001'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
-  assert.strictEqual(rep.seatRowsRejected, 2);
+  assert.strictEqual(rep.seatRowsRejected, 1);
+  const noSch = c.exam_seat_assignments.filter(x => !x.exam_schedule_id); assert.strictEqual(noSch.length, 1, 'ตอน 002 ไม่มีตารางทางการ exam_schedule_id ต้องว่าง');
+  const s1 = c.exam_seat_assignments.find(x => x.exam_schedule_id); assert.strictEqual(s1.exam_date, '2026-12-20'); assert.strictEqual(s1.start_time, '09:00');
 });
 t('PUB: ไม่ตั้ง PUB = ข้ามขั้นห้อง/ที่นั่ง; ซิงก์ซ้ำที่นั่งได้ผลเดิม', () => {
   const c0 = {}, r0 = R.syncCore(mkIo(mkSrc(), c0), { dryRun: false }); assert.strictEqual(r0.pubSkipped, true); assert.ok(!c0.rooms);
@@ -227,9 +230,15 @@ t('reconcile+PUB: ผ่าน (WATCH ที่นั่งที่เข้า
   const { c } = withPub(); const d = toDisp(mkSrc());
   d.PUB_exam_seat_public = mkPub();
   let rep = R.reconcileCore(d, c); assert.strictEqual(rep.ok, true, JSON.stringify(rep.checks.filter(x => x.status === 'FAIL')));
-  assert.strictEqual(status(rep, 'ยังไม่เข้า Core'), 'WATCH'); assert.strictEqual(status(rep, 'ห้องตรง PUB'), 'PASS'); assert.strictEqual(status(rep, 'วัน-เวลาในที่นั่ง'), 'PASS');
+  assert.strictEqual(status(rep, 'เข้า Core ครบ'), 'WATCH'); assert.strictEqual(status(rep, 'ห้องตรง PUB'), 'PASS'); assert.strictEqual(status(rep, 'เก็บใน Core ตรง PUB'), 'PASS');
+  assert.strictEqual(status(rep, 'ยังไม่มีตารางสอบทางการ'), 'WATCH'); assert.strictEqual(status(rep, 'ต่างจากตารางสอบทางการ'), 'PASS');
+  // PUB เปลี่ยนวันหลังซิงก์ -> Core ไม่ตรง PUB (FAIL) และต่างจากตารางทางการ
   const d2 = toDisp(mkSrc()); d2.PUB_exam_seat_public = mkPub(); d2.PUB_exam_seat_public[0].exam_date = '2026-12-21';
-  rep = R.reconcileCore(d2, c); assert.strictEqual(status(rep, 'วัน-เวลาในที่นั่ง'), 'WATCH'); assert.ok(JSON.stringify(rep.checks).includes('PUB=2026-12-21'));
+  rep = R.reconcileCore(d2, c); assert.strictEqual(status(rep, 'เก็บใน Core ตรง PUB'), 'FAIL'); assert.ok(JSON.stringify(rep.checks).includes('PUB=2026-12-21'));
+  // ที่นั่งประกาศคนละเวลากับตารางทางการ -> WATCH พร้อมสถานะของตารางทางการ
+  const c3 = JSON.parse(JSON.stringify(c)); const d3 = toDisp(mkSrc()); d3.PUB_exam_seat_public = mkPub(); d3.PUB_exam_seat_public[0].end_time = '11:00';
+  c3.exam_seat_assignments.find(x => x.exam_schedule_id).end_time = '11:00';
+  rep = R.reconcileCore(d3, c3); assert.strictEqual(status(rep, 'ต่างจากตารางสอบทางการ'), 'WATCH'); assert.ok(JSON.stringify(rep.checks).includes('byOfficialStatus'));
   const c2 = JSON.parse(JSON.stringify(c)); c2.exam_seat_assignments[0].room_id = c2.rooms.find(r => r.room_code !== 'R101').id;
   assert.strictEqual(status(R.reconcileCore(d, c2), 'ห้องตรง PUB'), 'FAIL');
   const txt = JSON.stringify(R.reconcileCore(d, c)); ['6600000001', 'นักศึกษา หนึ่ง', 'NOPE00001'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));

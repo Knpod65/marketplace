@@ -94,23 +94,27 @@ function syncCore(io, opts) {
     // ห้อง: เทียบเฉพาะชื่อ เพราะรายละเอียดอื่นจะมาจาก changePeriod ทีหลัง ไม่ให้ซิงก์จาก PUB เขียนทับด้วยค่าว่าง
     var rooms = run('rooms', buildRooms(pub), null, ['name', 'owner_faculty', 'is_borrowed']);
     var roomByCode = idMap(rooms, function (r) { return r.room_code; });
-    // ดัชนีตารางสอบ (ใช้ผูกที่นั่ง): 'รหัสรอบ|รหัสวิชา|ตอน' -> [{id, date, start}]
+    // ดัชนีผูกที่นั่งกับตอน/ตารางสอบ: (ภาค|รหัสวิชา|ตอน) -> ตอนที่เป็นไปได้ (หลาย lab) และตารางสอบทางการของแต่ละรอบ
     var codeByRound = {}; rounds.forEach(function (r) { codeByRound[r.id] = r.code; });
-    var secById = {}; sections.forEach(function (x) { if (!x.deleted_at) secById[x.id] = x; });
     var courseCodeById = {}; courses.forEach(function (c) { courseCodeById[c.id] = c.course_code; });
-    var schedIndex = {};
+    var schedBySec = {};   // 'sectionId|roundCode' -> {id,date,start}
     scheduleRows.forEach(function (x) {
-      var sc = secById[x.section_id], rc = codeByRound[x.exam_round_id]; if (!sc || !rc) return;
-      var k = rc + '|' + courseCodeById[sc.course_id] + '|' + sc.sec;
-      (schedIndex[k] = schedIndex[k] || []).push({ id: x.id, date: x.exam_date, start: x.start_time });
+      var rc = codeByRound[x.exam_round_id]; if (rc) schedBySec[x.section_id + '|' + rc] = { id: x.id, date: x.exam_date, start: x.start_time };
+    });
+    var sectionsByKey = {};   // 'ภาค|รหัสวิชา|ตอน' -> [ตอน]
+    sections.forEach(function (x) {
+      if (x.deleted_at) return;
+      var termText = x.legacy_section_key.split('|')[0], k = termText + '|' + courseCodeById[x.course_id] + '|' + x.sec;
+      (sectionsByKey[k] = sectionsByKey[k] || []).push(x);
     });
     var seats = buildSeats(pub, {
+      roundId: function (c) { return roundByCode[c] || ''; },
       studentId: function (c) { return studentByCode[c] || ''; },
       roomId: function (c) { return roomByCode[c] || ''; },
-      findSchedule: function (round, course, sec, date, start) {
-        var list = schedIndex[round + '|' + course + '|' + sec] || [];
-        if (list.length > 1) list = list.filter(function (x) { return (!date || x.date === date) && (!start || x.start === start); });
-        return list.length === 1 ? { id: list[0].id } : (list.length ? { ambiguous: true } : null);
+      findSections: function (termText, course, sec) {
+        return (sectionsByKey[termText + '|' + course + '|' + sec] || []).map(function (x) {
+          return { id: x.id, schedule: function (rc) { return schedBySec[x.id + '|' + rc] || null; } };
+        });
       }
     });
     run('exam_seat_assignments', seats.rows, seats.rejected);

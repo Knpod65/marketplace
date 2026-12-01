@@ -39,7 +39,8 @@ var CORE_TABLES = {
   instructor_aliases: { file: 'private', softDelete: false, columns: [
     'id', 'alias_name', 'person_id', 'note', 'created_at', 'updated_at'] },
   exam_seat_assignments: { file: 'private', softDelete: false, columns: [
-    'id', 'exam_schedule_id', 'student_id', 'room_id', 'seat_no', 'created_at', 'updated_at'] },
+    'id', 'exam_round_id', 'section_id', 'student_id', 'room_id', 'exam_date', 'start_time', 'end_time',
+    'exam_schedule_id', 'seat_no', 'created_at', 'updated_at'] },
   app_roles: { file: 'private', softDelete: false, columns: [
     'id', 'person_id', 'app', 'role', 'is_active', 'valid_from', 'valid_to', 'created_at', 'updated_at'] },
   audit_logs: { file: 'private', softDelete: false, columns: [
@@ -54,7 +55,7 @@ var CORE_NATURAL_KEYS = {
   sections: ['section_key'],
   exam_schedules: ['exam_round_id', 'section_id'],
   rooms: ['room_code'],
-  exam_seat_assignments: ['exam_schedule_id', 'student_id'],
+  exam_seat_assignments: ['exam_round_id', 'section_id', 'student_id'],
   persons: ['email'],
   students: ['student_code'],
   enrollments: ['section_id', 'student_id'],

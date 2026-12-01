@@ -187,11 +187,12 @@ function reconcileCore(srcDisp, core) {
     var schedById = {}; core.exam_schedules.forEach(function (x) { schedById[x.id] = x; });
     var coreSeats = {}, coreByRound = {};
     (core.exam_seat_assignments || []).forEach(function (x) {
-      var sc = schedById[x.exam_schedule_id], sec = sc && secById[sc.section_id], rd = sc && roundById[sc.exam_round_id], st = stuById[x.student_id];
-      if (!sc || !sec || !rd || !st) return;
-      var p = sec.legacy_section_key.split('|');
+      var sec = secById[x.section_id], rd = roundById[x.exam_round_id], st = stuById[x.student_id];
+      if (!sec || !rd || !st) return;
+      var p = sec.legacy_section_key.split('|'), sc = x.exam_schedule_id ? schedById[x.exam_schedule_id] : null;
       coreSeats[rd.code + '|' + p[1] + '|' + p[2] + '|' + st.student_code] = {
-        room: (roomById[x.room_id] || {}).room_code || '', date: sc.exam_date, start: sc.start_time, end: sc.end_time, label: rd.code + ' ' + p[1] + ' ตอน ' + p[2] };
+        room: (roomById[x.room_id] || {}).room_code || '', date: x.exam_date, start: x.start_time, end: x.end_time,
+        label: rd.code + ' ' + p[1] + ' ตอน ' + p[2], official: sc ? { date: sc.exam_date, start: sc.start_time, end: sc.end_time, status: sc.status } : null };
       coreByRound[rd.code] = (coreByRound[rd.code] || 0) + 1;
     });
     var pubSeats = {}, pubByRound = {};
@@ -207,15 +208,25 @@ function reconcileCore(srcDisp, core) {
     function groupCount(keys, pick) { var g = {}; keys.forEach(function (k) { var l = pick(k); g[l] = (g[l] || 0) + 1; }); return Object.keys(g).map(function (l) { return l + ' × ' + g[l]; }); }
     var sdf = diff(Object.keys(pubSeats), Object.keys(coreSeats));
     add('ที่นั่ง: Core มีที่นั่งที่ไม่มีใน PUB (ผิดปกติ)', sdf.onlyB.length ? 'FAIL' : 'PASS', sdf.onlyB.length, groupCount(sdf.onlyB, function (k) { return coreSeats[k].label; }));
-    add('เฝ้าระวัง: ที่นั่งใน PUB ที่ยังไม่เข้า Core (ไม่มีตารางสอบ/ตอนใน Core)', sdf.onlyA.length ? 'WATCH' : 'PASS',
+    add('ที่นั่ง: ที่นั่งใน PUB เข้า Core ครบ', sdf.onlyA.length ? 'WATCH' : 'PASS',
       { pubByRound: pubByRound, coreByRound: coreByRound, notInCore: sdf.onlyA.length }, groupCount(sdf.onlyA, function (k) { return pubSeats[k].label; }));
     var common = Object.keys(pubSeats).filter(function (k) { return coreSeats[k]; });
     var roomBad = common.filter(function (k) { return pubSeats[k].room !== coreSeats[k].room; });
     add('ที่นั่ง: ห้องตรง PUB (คู่ที่มีทั้งสองฝั่ง)', roomBad.length ? 'FAIL' : 'PASS', { compared: common.length, mismatches: roomBad.length },
       groupCount(roomBad, function (k) { return pubSeats[k].label + ' PUB=' + pubSeats[k].room + ' core=' + coreSeats[k].room; }));
-    var dtBad = common.filter(function (k) { var a = pubSeats[k], b = coreSeats[k]; return a.date !== b.date || a.start !== b.start || a.end !== b.end; });
-    add('เฝ้าระวัง: วัน-เวลาในที่นั่ง (PUB) ตรงกับตารางสอบทางการใน Core หรือไม่', dtBad.length ? 'WATCH' : 'PASS', { rows: dtBad.length },
-      groupCount(dtBad, function (k) { var a = pubSeats[k], b = coreSeats[k]; return a.label + ' PUB=' + a.date + ' ' + a.start + '-' + a.end + ' / ตารางทางการ=' + b.date + ' ' + b.start + '-' + b.end; }));
+    var seatDt = common.filter(function (k) { var a = pubSeats[k], b = coreSeats[k]; return a.date !== b.date || a.start !== b.start || a.end !== b.end; });
+    add('ที่นั่ง: วัน-เวลาที่เก็บใน Core ตรง PUB (ค่าที่ประกาศแก่นักศึกษา)', seatDt.length ? 'FAIL' : 'PASS', seatDt.length,
+      groupCount(seatDt, function (k) { var a = pubSeats[k], b = coreSeats[k]; return a.label + ' PUB=' + a.date + ' ' + a.start + '-' + a.end + ' core=' + b.date + ' ' + b.start + '-' + b.end; }));
+    // ที่นั่ง (ประกาศแล้ว) vs ตารางสอบทางการ: เฝ้าระวัง แยกตามสถานะของตารางทางการ
+    var noOfficial = [], offBad = [], byStatus = {};
+    Object.keys(coreSeats).forEach(function (k) {
+      var c = coreSeats[k]; if (!c.official) { noOfficial.push(k); return; }
+      if (c.date !== c.official.date || c.start !== c.official.start || c.end !== c.official.end) { offBad.push(k); byStatus[c.official.status] = (byStatus[c.official.status] || 0) + 1; }
+    });
+    offBad.sort(function (a, b) { return (coreSeats[a].official.status === 'confirmed' ? 0 : 1) - (coreSeats[b].official.status === 'confirmed' ? 0 : 1); });
+    add('เฝ้าระวัง: วัน-เวลาที่นั่ง (ที่ประกาศ) ต่างจากตารางสอบทางการ — ตรวจแถว confirmed ก่อน', offBad.length ? 'WATCH' : 'PASS',
+      { rows: offBad.length, byOfficialStatus: byStatus }, groupCount(offBad, function (k) { var c = coreSeats[k]; return c.label + ' ที่ประกาศ=' + c.date + ' ' + c.start + '-' + c.end + ' / ทางการ(' + c.official.status + ')=' + c.official.date + ' ' + c.official.start + '-' + c.official.end; }));
+    add('เฝ้าระวัง: ที่นั่งของตอนที่ยังไม่มีตารางสอบทางการ', noOfficial.length ? 'WATCH' : 'PASS', noOfficial.length, groupCount(noOfficial, function (k) { return coreSeats[k].label; }));
     var pubRooms = {}; srcDisp.PUB_exam_seat_public.forEach(function (r) { var c = normalizeText(r.room_code); if (c) pubRooms[c] = true; });
     var coreRooms = {}; (core.rooms || []).forEach(function (r) { coreRooms[r.room_code] = true; });
     var rmd = diff(Object.keys(pubRooms), Object.keys(coreRooms));

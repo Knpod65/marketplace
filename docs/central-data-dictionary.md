@@ -158,19 +158,23 @@
 
 กติกา: วันที่ต้องเก็บเป็น DATE จริง ห้ามเก็บ ISO UTC (เคยทำให้วันสอบผิดไปหนึ่งวัน)
 
-## 11. exam_seat_assignments — นักศึกษา × ห้อง
+## 11. exam_seat_assignments — นักศึกษา × ตอน × รอบ → ห้อง + วัน-เวลาที่ประกาศจริง
+
+เก็บ "สิ่งที่ประกาศแก่นักศึกษา" ไว้กับที่นั่งเอง เพราะอาจต่างจากตารางสอบทางการ (ตารางยังเป็น `proposed`, หรือสอบสั้นกว่าช่อง) ถ้าอ่านจากตารางทางการอย่างเดียว วัน-เวลาที่นักศึกษาเห็นจะเปลี่ยน
 
 | คอลัมน์ | ชนิด | Null | คีย์ | คำอธิบาย / กติกา | ที่มา |
 |---|---|---|---|---|---|
 | id | ulid | N | PK | | — |
-| exam_schedule_id | ulid | N | FK, UQ(1) | | S.(รหัสวิชา,ตอน,วันที่สอบ,เวลาสอบ) |
-| student_id | ulid | N | FK, UQ(2) | | S.รหัสนักศึกษา |
-| room_id | ulid | N | FK | | S.ห้องสอบ |
+| exam_round_id | ulid | N | FK, UQ(1) | | PUB.exam_round_id |
+| section_id | ulid | N | FK, UQ(2) | ผูกด้วย (ภาค, รหัสวิชา, ตอน) PUB ไม่มี lab: หลายตอนตรง -> เลือกตอนที่มีตารางสอบในรอบนั้น แล้วใช้วัน-เวลาตัดสิน ยังกำกวมจะปฏิเสธ | PUB.course_code, sec |
+| student_id | ulid | N | FK, UQ(3) | | PUB.student_id |
+| room_id | ulid | N | FK→rooms | | PUB.room_code |
+| exam_date | DATE (ข้อความ ISO ในชีต) | N | | วันที่ประกาศ | PUB.exam_date |
+| start_time / end_time | TIME (`HH:mm`) | N | | เวลาที่ประกาศ | PUB.start_time / end_time |
+| exam_schedule_id | ulid | **Y** | FK→exam_schedules | ตารางสอบทางการของตอนนี้ในรอบนี้ (ว่างได้ถ้ายังไม่มี) ใช้เทียบ ไม่ใช้กำหนดเวลา | จับคู่ตอน+รอบ |
 | seat_no | VARCHAR(8) | Y | | PUB ไม่มีเลขที่นั่ง จึงว่างไว้ก่อน (changePeriod.Seat_Assignments มี Seat_Seq) | — |
 
-ที่มา Phase 2.5: แถวมาจาก `PUB_Search.exam_seat_public` ผูกกับ exam_schedule ด้วย (รอบ, รหัสวิชา, ตอน) — ห้ามเดาเมื่อกำกวม (หลาย lab) จะปฏิเสธ เมื่อได้ ID ฐานข้อมูล changePeriod แล้วจะเปลี่ยนแหล่งหลักเป็น Seat_Assignments และใช้ PUB เป็นตัวตรวจเทียบ
-
-มุมมอง `v_exam_seat_public` = ฟิลด์ 7 ตัวเดิมของหน้าค้นหา: student_code, full_name, course_code, sec, exam_date, exam_time (`start-end`), room_name
+กติกาคุณภาพ: ห้องต้องมีใน `rooms` · ห้ามเดาตอนเมื่อกำกวม · เมื่อได้ ID ฐานข้อมูล changePeriod แล้วจะเปลี่ยนแหล่งหลักเป็น Seat_Assignments และใช้ PUB เป็นตัวตรวจเทียบ
 
 ## 12. ตารางระบบ
 
