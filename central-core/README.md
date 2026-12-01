@@ -11,10 +11,11 @@
 | `Transform.gs` | ฟังก์ชันล้วน: ULID, คีย์ตอน, กันสูตรแฝง, แปลงวัน/เวลา, `planUpsert` (+ การ์ดกันล้างข้อมูล) |
 | `Build.gs` | แปลงแถวต้นทาง → แถว Core ตามตาราง |
 | `Etl.gs` | ตัวขับซิงก์ (`syncCore`) + อะแดปเตอร์ Apps Script (`setupCoreSheets`, `dryRunShadowSync`, `runShadowSync`) |
+| `core-etl-bundle.gs` | ไฟล์รวม 4 ไฟล์ข้างบน วางใน Apps Script ไฟล์เดียว (สร้างด้วย `node central-core/build-bundle.js`) |
 | `test.js` | เทสต์ 17 เคส ข้อมูลสมมติ: `TZ=Asia/Bangkok node central-core/test.js` |
 
 ## วิธีติดตั้ง (ทำเอง ครั้งเดียว)
-1. สร้างโปรเจกต์ Apps Script **ใหม่** (แยกจาก e-EXAM) แล้ววางไฟล์ `Schema.gs`, `Transform.gs`, `Build.gs`, `Etl.gs` (ไม่ต้องวาง `test.js`)
+1. สร้างโปรเจกต์ Apps Script **ใหม่** (แยกจาก e-EXAM) แล้ววางเนื้อหา `core-etl-bundle.gs` ทั้งไฟล์ลงใน `Code.gs` (ไฟล์เดียวจบ)
 2. Script Properties: `SRC_EXAM_ID` = ไฟล์ e-EXAM Data · ถ้ามีชีต Core ที่สร้างไว้แล้วให้ใส่ `CORE_PUBLIC_ID`, `CORE_PRIVATE_ID`
 3. รัน `setupCoreSheets()` (สร้างชีต/หัวคอลัมน์/รูปแบบ ถ้าหัวไม่ตรงจะหยุด ไม่เขียนทับ)
 4. รัน `dryRunShadowSync()` ดูรายงานใน Logs (ไม่เขียนอะไร) → รัน `runShadowSync()`

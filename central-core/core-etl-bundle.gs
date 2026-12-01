@@ -1,0 +1,671 @@
+/**
+ * core-etl-bundle.gs — รวม Schema + Transform + Build + Etl เป็นไฟล์เดียว สำหรับวางใน Apps Script (Code.gs)
+ * สร้างจากไฟล์แยกในโฟลเดอร์นี้ ห้ามแก้ที่ไฟล์นี้ ให้แก้ไฟล์ต้นทางแล้วสร้างใหม่ด้วย: node central-core/build-bundle.js
+ */
+
+// ═══════════ Schema.gs ═══════════
+/**
+ * Schema.gs — นิยามตาราง Core (ต้องตรงกับ docs/central-data-dictionary.md ทุกตัวอักษร)
+ * file: 'public' = ไม่มีข้อมูลบุคคล · 'private' = มีข้อมูลบุคคล (สิทธิ์เข้าถึงแคบกว่า)
+ * softDelete: ตารางที่มีคอลัมน์ deleted_at
+ * ใช้ได้ทั้งใน Apps Script และ Node (ดูท้ายไฟล์)
+ */
+var CORE_TABLES = {
+  terms: { file: 'public', softDelete: false, columns: [
+    'id', 'academic_year', 'semester', 'starts_on', 'ends_on', 'status', 'source_term_id', 'created_at', 'updated_at'] },
+  exam_rounds: { file: 'public', softDelete: false, columns: [
+    'id', 'term_id', 'code', 'round_type', 'name', 'open_at', 'close_at', 'files_close_at',
+    'phase', 'phase_mode', 'status', 'created_at', 'updated_at'] },
+  courses: { file: 'public', softDelete: false, columns: [
+    'id', 'course_code', 'title_th', 'title_en', 'credits', 'course_tag', 'created_at', 'updated_at'] },
+  sections: { file: 'public', softDelete: true, columns: [
+    'id', 'term_id', 'course_id', 'sec', 'lab', 'section_key', 'legacy_section_key', 'course_type', 'student_count',
+    'is_manual', 'is_excluded', 'exclusion_reason', 'import_batch_id', 'created_at', 'updated_at', 'deleted_at'] },
+  rooms: { file: 'public', softDelete: false, columns: [
+    'id', 'room_code', 'name', 'building', 'floor', 'zone', 'owner_faculty', 'is_borrowed', 'capacity',
+    'exam_capacity', 'opener_side', 'contact_name', 'contact_phone', 'notes', 'is_active', 'created_at', 'updated_at'] },
+  exam_schedules: { file: 'public', softDelete: false, columns: [
+    'id', 'exam_round_id', 'section_id', 'exam_date', 'start_time', 'end_time', 'exam_mode', 'is_central',
+    'status', 'locked_by_person_id', 'locked_at', 'created_at', 'updated_at'] },
+  import_batches: { file: 'public', softDelete: false, columns: [
+    'id', 'source_system', 'target_table', 'started_at', 'finished_at', 'rows_read', 'rows_written',
+    'rows_rejected', 'status', 'note', 'created_at', 'updated_at'] },
+  config: { file: 'public', softDelete: false, columns: ['key', 'value', 'description', 'updated_by', 'created_at', 'updated_at'] },
+
+  persons: { file: 'private', softDelete: true, columns: [
+    'id', 'email', 'display_name', 'unit', 'mobile', 'person_type', 'is_active', 'source_system',
+    'created_at', 'updated_at', 'deleted_at'] },
+  students: { file: 'private', softDelete: true, columns: [
+    'id', 'student_code', 'full_name', 'short_name', 'major', 'created_at', 'updated_at', 'deleted_at'] },
+  enrollments: { file: 'private', softDelete: true, columns: [
+    'id', 'section_id', 'student_id', 'registration_type', 'import_batch_id', 'created_at', 'updated_at', 'deleted_at'] },
+  section_instructors: { file: 'private', softDelete: false, columns: [
+    'id', 'section_id', 'person_id', 'raw_name', 'role', 'teach_fraction', 'student_share', 'match_method',
+    'created_at', 'updated_at'] },
+  instructor_aliases: { file: 'private', softDelete: false, columns: [
+    'id', 'alias_name', 'person_id', 'note', 'created_at', 'updated_at'] },
+  exam_seat_assignments: { file: 'private', softDelete: false, columns: [
+    'id', 'exam_schedule_id', 'student_id', 'room_id', 'seat_no', 'created_at', 'updated_at'] },
+  app_roles: { file: 'private', softDelete: false, columns: [
+    'id', 'person_id', 'app', 'role', 'is_active', 'valid_from', 'valid_to', 'created_at', 'updated_at'] },
+  audit_logs: { file: 'private', softDelete: false, columns: [
+    'id', 'actor_person_id', 'action', 'entity_table', 'entity_id', 'old_value', 'new_value', 'reason', 'created_at'] }
+};
+
+/** คีย์ธรรมชาติ (UNIQUE) ของแต่ละตาราง ใช้ upsert */
+var CORE_NATURAL_KEYS = {
+  terms: ['academic_year', 'semester'],
+  exam_rounds: ['code'],
+  courses: ['course_code'],
+  sections: ['section_key'],
+  exam_schedules: ['exam_round_id', 'section_id'],
+  persons: ['email'],
+  students: ['student_code'],
+  enrollments: ['section_id', 'student_id'],
+  section_instructors: ['section_id', 'person_id', 'raw_name', 'role']
+};
+
+var CORE_ENUMS = {
+  round_type: ['MID', 'FINAL', 'OTHER'],
+  phase: ['collect', 'files', 'closed'],
+  phase_mode: ['auto', 'manual'],
+  person_type: ['faculty', 'support'],
+  instructor_role: ['lecturer', 'co'],
+  match_method: ['email', 'name', 'alias', 'manual', 'none'],
+  exam_mode: ['onsite', 'online'],
+  schedule_status: ['draft', 'locked', 'cancelled'],
+  batch_status: ['running', 'ok', 'failed', 'partial']
+};
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { CORE_TABLES: CORE_TABLES, CORE_NATURAL_KEYS: CORE_NATURAL_KEYS, CORE_ENUMS: CORE_ENUMS };
+}
+
+// ═══════════ Transform.gs ═══════════
+/**
+ * Transform.gs — ฟังก์ชันล้วน (ไม่แตะ Sheets) ของ ETL Phase 1
+ * ใช้ได้ทั้งใน Apps Script และ Node (ทดสอบด้วย node test.js)
+ * ห้ามมีข้อมูลบุคคลจริงในไฟล์นี้หรือในเทสต์
+ */
+
+var ULID_ALPHABET_ = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** ULID 26 ตัว: เวลา 10 ตัว + สุ่ม 16 ตัว  rand() ต้องคืนค่า [0,1) */
+function newUlid(nowMs, rand) {
+  var r = rand || Math.random;
+  var t = Math.floor(nowMs === undefined ? Date.now() : nowMs), time = '';
+  for (var i = 0; i < 10; i++) { time = ULID_ALPHABET_.charAt(t % 32) + time; t = Math.floor(t / 32); }
+  var tail = '';
+  for (var j = 0; j < 16; j++) tail += ULID_ALPHABET_.charAt(Math.floor(r() * 32));
+  return time + tail;
+}
+
+function normalizeSectionPart(value) {
+  var text = String(value === null || value === undefined ? '' : value).trim();
+  if (!text || /^0+$/.test(text)) return '000';
+  if (/^\d+$/.test(text)) {
+    var n = String(parseInt(text, 10));
+    return n.length >= 3 ? n : ('000' + n).slice(-3);
+  }
+  var safe = text.replace(/[^A-Za-z0-9._-]+/g, '').slice(0, 16);
+  return safe || '000';
+}
+
+function normalizeEmail(value) { return String(value === null || value === undefined ? '' : value).trim().toLowerCase(); }
+function normalizeText(value) { return String(value === null || value === undefined ? '' : value).trim(); }
+
+/** "2/2569" -> {semester:2, academicYear:2569}; รูปอื่น -> null */
+function parseTermId(value) {
+  var m = String(value || '').trim().match(/^([1-3])\/(\d{4})$/);
+  return m ? { semester: Number(m[1]), academicYear: Number(m[2]) } : null;
+}
+
+/** "2/2569-MID" -> {termId:'2/2569', roundType:'MID', code:'2569-2-MID'} */
+function parseRoundId(value) {
+  var m = String(value || '').trim().match(/^([1-3]\/\d{4})-(MID|FINAL)$/i);
+  if (!m) return null;
+  var term = parseTermId(m[1]);
+  var type = m[2].toUpperCase();
+  return { termId: m[1], roundType: type, code: term.academicYear + '-' + term.semester + '-' + type };
+}
+
+/** คีย์ตอนมาตรฐานของ Core */
+function coreSectionKey(term, courseCode, sec, lab) {
+  return term.academicYear + '-' + term.semester + ':' + normalizeText(courseCode) + ':' +
+    normalizeSectionPart(sec) + ':' + normalizeSectionPart(lab);
+}
+
+/** คีย์เดิมของ e-EXAM: termId|course|sec|lab */
+function legacySectionKey(termId, courseCode, sec, lab) {
+  return [normalizeText(termId), normalizeText(courseCode), normalizeSectionPart(sec), normalizeSectionPart(lab)].join('|');
+}
+
+function parseLegacySectionKey(key) {
+  var p = String(key || '').split('|');
+  if (p.length !== 4 || !parseTermId(p[0])) return null;
+  return { termId: p[0], courseCode: p[1], sec: p[2], lab: p[3] };
+}
+
+/** กันสูตรแฝงก่อนเขียนชีต (= + - @ tab CR) เลขลบ/เบอร์ +66 ไม่ถูกแตะ */
+function neutralizeFormula(value) {
+  if (typeof value !== 'string' || !value) return value;
+  if (!/^[=+\-@\t\r]/.test(value)) return value;
+  if (/^[+-]?\d+(\.\d+)?$/.test(value)) return value;
+  return "'" + value;
+}
+
+function isTimestampColumn(h) { return /_at$/.test(h); }
+function isDateColumn(h) { return /_(date|on)$/.test(h) || h === 'valid_from' || h === 'valid_to'; }
+function isTimeColumn(h) { return /_time$/.test(h); }
+var BOOLEAN_COLUMNS_ = { is_manual: 1, is_excluded: 1, is_central: 1, is_borrowed: 1, is_active: 1 };
+
+/** ค่าจากเซลล์ -> ข้อความมาตรฐาน (fmt(date, pattern) ฉีดมาจาก Utilities.formatDate) */
+function cellToText(header, value, fmt) {
+  if (value === null || value === undefined) return '';
+  var isDate = Object.prototype.toString.call(value) === '[object Date]';
+  if (isDate) {
+    if (isNaN(value.getTime())) return '';
+    if (isTimestampColumn(header)) return value.toISOString();
+    if (isTimeColumn(header)) return fmt(value, 'HH:mm');
+    return fmt(value, 'yyyy-MM-dd');
+  }
+  if (typeof value === 'boolean') return value ? '1' : '0';
+  if (BOOLEAN_COLUMNS_[header]) {
+    var b = String(value).trim().toLowerCase();
+    return (b === 'true' || b === '1') ? '1' : (b === 'false' || b === '0' || b === '' ? '0' : String(value));
+  }
+  var text = String(value).trim();
+  if (isTimeColumn(header)) {
+    var t = text.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+    if (t) return ('0' + t[1]).slice(-2) + ':' + t[2];
+  }
+  return text;
+}
+
+/** ข้อความมาตรฐาน -> ค่าที่จะเขียนลงเซลล์ */
+function textToCell(header, text) {
+  if (text === '' || text === null || text === undefined) return '';
+  if (isTimestampColumn(header)) {
+    var d = new Date(text);
+    return isNaN(d.getTime()) ? neutralizeFormula(text) : d;
+  }
+  if (isDateColumn(header)) {
+    var m = String(text).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    // new Date(y,m,d) ใช้เขตเวลาของโปรเจกต์ (Asia/Bangkok) = เที่ยงคืนไทย
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : neutralizeFormula(text);
+  }
+  return neutralizeFormula(text);
+}
+
+/** ตรวจหัวคอลัมน์ตามชื่อ (ไม่ใช้ตำแหน่ง) คืนรายการคอลัมน์ที่ขาด */
+function missingHeaders(actualHeaders, requiredHeaders) {
+  var have = {};
+  actualHeaders.forEach(function (h) { have[String(h).trim()] = true; });
+  return requiredHeaders.filter(function (h) { return !have[h]; });
+}
+
+function rowKey(row, keyColumns) {
+  return keyColumns.map(function (c) { return String(row[c] === undefined || row[c] === null ? '' : row[c]); }).join('␟');
+}
+
+/**
+ * วางแผน upsert (idempotent)
+ *  existing: แถวเดิมใน Core (object, ข้อความมาตรฐาน)  incoming: แถวใหม่จากต้นทาง (ยังไม่มี id)
+ *  opts: { keyColumns, compareColumns, now (ISO), newId(), softDelete (bool),
+ *          onMissing(row) -> row|null  (null = คงไว้เฉยๆ), guard {minRatio, minRows} }
+ * คืน { rows, stats:{inserted,updated,unchanged,removed,restored} }
+ */
+function planUpsert(existing, incoming, opts) {
+  var keyCols = opts.keyColumns, cmp = opts.compareColumns, now = opts.now;
+  var guard = opts.guard || { minRatio: 0.5, minRows: 20 };
+  var activeExisting = existing.filter(function (r) { return !r.deleted_at; }).length;
+  if (activeExisting >= guard.minRows && incoming.length < activeExisting * guard.minRatio) {
+    throw new Error('ยกเลิก: ข้อมูลต้นทางเหลือ ' + incoming.length + ' แถว จากเดิม ' + activeExisting +
+      ' (น้อยกว่า ' + Math.round(guard.minRatio * 100) + '%) กันไม่ให้ล้างข้อมูลดี');
+  }
+  var byKey = {};
+  existing.forEach(function (r) { byKey[rowKey(r, keyCols)] = r; });
+  var seen = {}, out = [], st = { inserted: 0, updated: 0, unchanged: 0, removed: 0, restored: 0 };
+
+  incoming.forEach(function (row) {
+    var k = rowKey(row, keyCols);
+    if (seen[k]) return; // ซ้ำในต้นทาง: ใช้แถวแรก
+    seen[k] = true;
+    var old = byKey[k];
+    if (!old) {
+      var fresh = {};
+      Object.keys(row).forEach(function (c) { fresh[c] = row[c]; });
+      fresh.id = opts.newId();
+      fresh.created_at = now; fresh.updated_at = now;
+      if (opts.softDelete) fresh.deleted_at = '';
+      out.push(fresh); st.inserted++;
+      return;
+    }
+    var changed = cmp.some(function (c) { return String(old[c] === undefined ? '' : old[c]) !== String(row[c] === undefined ? '' : row[c]); });
+    var revived = opts.softDelete && old.deleted_at;
+    var next = {};
+    Object.keys(old).forEach(function (c) { next[c] = old[c]; });
+    if (changed || revived) {
+      cmp.forEach(function (c) { next[c] = row[c] === undefined ? '' : row[c]; });
+      next.updated_at = now;
+      if (revived) { next.deleted_at = ''; st.restored++; } else st.updated++;
+    } else st.unchanged++;
+    out.push(next);
+  });
+
+  existing.forEach(function (r) {
+    if (seen[rowKey(r, keyCols)]) return;
+    if (opts.dropMissing) return; // ตารางที่ต้องเป็นภาพล่าสุดของต้นทางเท่านั้น (เช่น ผู้สอนต่อตอน)
+    if (opts.onMissing) {
+      var m = opts.onMissing(r, now);
+      if (m && m !== r) { if (!r.deleted_at && m.deleted_at) st.removed++; out.push(m); return; }
+    }
+    out.push(r);
+  });
+  return { rows: out, stats: st };
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    newUlid: newUlid, normalizeSectionPart: normalizeSectionPart, normalizeEmail: normalizeEmail,
+    normalizeText: normalizeText, parseTermId: parseTermId, parseRoundId: parseRoundId,
+    coreSectionKey: coreSectionKey, legacySectionKey: legacySectionKey, parseLegacySectionKey: parseLegacySectionKey,
+    neutralizeFormula: neutralizeFormula, cellToText: cellToText, textToCell: textToCell,
+    missingHeaders: missingHeaders, rowKey: rowKey, planUpsert: planUpsert
+  };
+}
+
+// ═══════════ Build.gs ═══════════
+/**
+ * Build.gs — แปลงแถวจาก e-EXAM Data (ต้นทาง อ่านอย่างเดียว) เป็นแถว Core  (ฟังก์ชันล้วน ทดสอบได้)
+ * src = { Exam_Sessions, Courses_Import, Registrations_Import, Contacts, Students_Import,
+ *         Schedules, Manual_Sections, Section_Exclusions }  แต่ละตัวเป็น array ของ object (คีย์ = หัวคอลัมน์เดิม)
+ * ค่าทุกตัวเป็นข้อความมาตรฐานแล้ว (ผ่าน cellToText)
+ */
+var SOURCE_REQUIRED_HEADERS = {
+  Exam_Sessions: ['Session_ID', 'Term_ID', 'Session_Type', 'Name', 'Open_At', 'Close_At', 'Status', 'Phase', 'Files_Close_At'],
+  Courses_Import: ['Session_ID', 'Course_Code', 'Sec', 'Lab', 'Course_Type', 'Credits', 'Students', 'Course_Title', 'Course_Tag'],
+  Registrations_Import: ['Session_ID', 'Course_Code', 'Sec', 'Lab', 'Instructor_Name_Raw', 'Students_Count',
+    'Co_Teach_Fraction', 'Source_Role', 'Resolved_Email', 'Match_Method'],
+  Contacts: ['Email', 'Name', 'Unit', 'Mobile', 'Type'],
+  Students_Import: ['Session_ID', 'Student_ID', 'Name', 'SName', 'Course_Code', 'Sec', 'Lab', 'Type_Regist', 'Major'],
+  Schedules: ['Id', 'Session_ID', 'Section_Key', 'Exam_Date', 'Start_Time', 'End_Time', 'Status', 'Locked_At'],
+  Manual_Sections: ['Section_Key', 'Session_ID', 'Term_ID', 'Course_Code', 'Sec', 'Lab', 'Course_Title', 'Students', 'Active'],
+  Section_Exclusions: ['Section_Key', 'Reason', 'Active']
+};
+
+function truthy_(v) { var s = String(v === undefined || v === null ? '' : v).trim().toLowerCase(); return s === '1' || s === 'true'; }
+
+function buildTerms(src) {
+  var seen = {}, out = [];
+  function add(termId, status) {
+    var t = parseTermId(termId);
+    if (!t) return;
+    var k = t.academicYear + '-' + t.semester;
+    if (seen[k]) return;
+    seen[k] = true;
+    out.push({ academic_year: String(t.academicYear), semester: String(t.semester), starts_on: '', ends_on: '',
+      status: status || 'active', source_term_id: termId });
+  }
+  src.Courses_Import.forEach(function (r) { add(r.Session_ID); });
+  src.Exam_Sessions.forEach(function (r) { add(r.Term_ID || (parseRoundId(r.Session_ID) || {}).termId); });
+  return out;
+}
+
+function buildCourses(src) {
+  var seen = {}, out = [];
+  src.Courses_Import.concat(src.Manual_Sections).forEach(function (r) {
+    var code = normalizeText(r.Course_Code);
+    if (!code || seen[code]) return;
+    seen[code] = true;
+    out.push({ course_code: code, title_th: normalizeText(r.Course_Title), title_en: '',
+      credits: normalizeText(r.Credits), course_tag: normalizeText(r.Course_Tag) });
+  });
+  return out;
+}
+
+/** ctx.termId(termText)->id  ctx.courseId(code)->id  คืน {rows, rejected:[reason]} */
+function buildSections(src, ctx) {
+  var excl = {};
+  src.Section_Exclusions.forEach(function (r) {
+    if (truthy_(r.Active)) excl[normalizeText(r.Section_Key)] = normalizeText(r.Reason);
+  });
+  var out = [], rejected = [];
+  function add(r, isManual) {
+    var termText = normalizeText(r.Session_ID) || normalizeText(r.Term_ID);
+    var term = parseTermId(termText);
+    var code = normalizeText(r.Course_Code);
+    if (!term || !code) { rejected.push('section: Session_ID/Course_Code ไม่ถูกต้อง'); return; }
+    var termId = ctx.termId(termText), courseId = ctx.courseId(code);
+    if (!termId || !courseId) { rejected.push('section: ไม่พบ term/course ของ ' + code); return; }
+    var legacy = legacySectionKey(termText, code, r.Sec, r.Lab);
+    var isEx = Object.prototype.hasOwnProperty.call(excl, legacy);
+    out.push({
+      term_id: termId, course_id: courseId, sec: normalizeSectionPart(r.Sec), lab: normalizeSectionPart(r.Lab),
+      section_key: coreSectionKey(term, code, r.Sec, r.Lab), legacy_section_key: legacy,
+      course_type: normalizeText(r.Course_Type), student_count: String(parseInt(r.Students, 10) || 0),
+      is_manual: isManual ? '1' : '0', is_excluded: isEx ? '1' : '0', exclusion_reason: isEx ? excl[legacy] : ''
+    });
+  }
+  src.Courses_Import.forEach(function (r) { add(r, false); });
+  src.Manual_Sections.forEach(function (r) { if (truthy_(r.Active)) add(r, true); });
+  return { rows: out, rejected: rejected };
+}
+
+function buildPersons(src) {
+  var seen = {}, out = [];
+  src.Contacts.forEach(function (r) {
+    var email = normalizeEmail(r.Email);
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || seen[email]) return;
+    seen[email] = true;
+    var type = normalizeText(r.Type).toLowerCase();
+    out.push({ email: email, display_name: normalizeText(r.Name), unit: normalizeText(r.Unit), mobile: normalizeText(r.Mobile),
+      person_type: type === 'support' ? 'support' : 'faculty', is_active: '1', source_system: 'E' });
+  });
+  return out;
+}
+
+function buildStudents(src) {
+  var seen = {}, out = [];
+  src.Students_Import.forEach(function (r) {
+    var code = normalizeText(r.Student_ID);
+    if (!code || seen[code]) return;
+    seen[code] = true;
+    out.push({ student_code: code, full_name: normalizeText(r.Name), short_name: normalizeText(r.SName), major: normalizeText(r.Major) });
+  });
+  return out;
+}
+
+/** ctx.sectionId(coreKey)->id  ctx.studentId(code)->id */
+function buildEnrollments(src, ctx) {
+  var out = [], rejected = [], seen = {};
+  src.Students_Import.forEach(function (r) {
+    var term = parseTermId(r.Session_ID);
+    if (!term) { rejected.push('enrollment: Session_ID ไม่ถูกต้อง'); return; }
+    var sid = ctx.sectionId(coreSectionKey(term, r.Course_Code, r.Sec, r.Lab)), stid = ctx.studentId(normalizeText(r.Student_ID));
+    if (!sid || !stid) { rejected.push('enrollment: ไม่พบตอนหรือนักศึกษา'); return; }
+    var k = sid + '|' + stid;
+    if (seen[k]) return;
+    seen[k] = true;
+    out.push({ section_id: sid, student_id: stid, registration_type: normalizeText(r.Type_Regist) });
+  });
+  return { rows: out, rejected: rejected };
+}
+
+/** ctx.sectionId(coreKey)->id  ctx.personId(email)->id */
+function buildSectionInstructors(src, ctx) {
+  var out = [], rejected = [];
+  src.Registrations_Import.forEach(function (r) {
+    var term = parseTermId(r.Session_ID);
+    var sid = term && ctx.sectionId(coreSectionKey(term, r.Course_Code, r.Sec, r.Lab));
+    if (!sid) { rejected.push('instructor: ไม่พบตอน'); return; }
+    var email = normalizeEmail(r.Resolved_Email), pid = email ? (ctx.personId(email) || '') : '';
+    var mm = normalizeText(r.Match_Method).toLowerCase();
+    if (CORE_ENUMS.match_method.indexOf(mm) < 0) mm = pid ? 'email' : 'none';
+    var frac = parseFloat(r.Co_Teach_Fraction);
+    out.push({
+      section_id: sid, person_id: pid, raw_name: normalizeText(r.Instructor_Name_Raw),
+      role: /co/i.test(String(r.Source_Role)) ? 'co' : 'lecturer',
+      teach_fraction: String(isFinite(frac) ? frac : 1), student_share: String(parseInt(r.Students_Count, 10) || 0),
+      match_method: pid ? mm : 'none'
+    });
+  });
+  return { rows: out, rejected: rejected };
+}
+
+function buildExamRounds(src, ctx) {
+  var out = [];
+  src.Exam_Sessions.forEach(function (r) {
+    var p = parseRoundId(r.Session_ID);
+    var termId = p && ctx.termId(p.termId);
+    if (!p || !termId) return;
+    var phase = normalizeText(r.Phase).toLowerCase();
+    out.push({
+      term_id: termId, code: p.code, round_type: p.roundType, name: normalizeText(r.Name),
+      open_at: normalizeText(r.Open_At), close_at: normalizeText(r.Close_At), files_close_at: normalizeText(r.Files_Close_At),
+      phase: CORE_ENUMS.phase.indexOf(phase) >= 0 ? phase : 'collect', phase_mode: phase ? 'auto' : 'manual',
+      status: normalizeText(r.Status).toLowerCase() || 'open'
+    });
+  });
+  return out;
+}
+
+/** ctx.roundId(code)->id  ctx.sectionIdByLegacy(legacyKey)->id  ctx.personId(email)->id */
+function buildExamSchedules(src, ctx) {
+  var out = [], rejected = [];
+  src.Schedules.forEach(function (r) {
+    var round = parseRoundId(r.Session_ID), leg = parseLegacySectionKey(r.Section_Key);
+    var rid = round && ctx.roundId(round.code);
+    var sid = leg && ctx.sectionIdByLegacy(legacySectionKey(leg.termId, leg.courseCode, leg.sec, leg.lab));
+    if (!rid || !sid) { rejected.push('schedule: ไม่พบรอบหรือตอน'); return; }
+    var st = normalizeText(r.Status).toLowerCase();
+    out.push({
+      exam_round_id: rid, section_id: sid, exam_date: normalizeText(r.Exam_Date),
+      start_time: normalizeText(r.Start_Time), end_time: normalizeText(r.End_Time), exam_mode: 'onsite', is_central: '0',
+      status: CORE_ENUMS.schedule_status.indexOf(st) >= 0 ? st : (normalizeText(r.Locked_At) ? 'locked' : 'draft'),
+      locked_by_person_id: '', locked_at: normalizeText(r.Locked_At)
+    });
+  });
+  return { rows: out, rejected: rejected };
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { SOURCE_REQUIRED_HEADERS: SOURCE_REQUIRED_HEADERS, buildTerms: buildTerms, buildCourses: buildCourses,
+    buildSections: buildSections, buildPersons: buildPersons, buildStudents: buildStudents, buildEnrollments: buildEnrollments,
+    buildSectionInstructors: buildSectionInstructors, buildExamRounds: buildExamRounds, buildExamSchedules: buildExamSchedules };
+}
+
+// ═══════════ Etl.gs ═══════════
+/**
+ * Etl.gs — ซิงก์เงา (shadow) e-EXAM Data -> Core   Phase 1: ยังไม่มีแอปไหนอ่าน Core
+ *
+ * ต้นทางอ่านอย่างเดียว ห้ามเขียนกลับ  ตั้งค่าใน Script Properties (ห้ามฝัง ID ในโค้ด):
+ *   SRC_EXAM_ID      ไฟล์ "e-EXAM Data (ETL snapshots)"
+ *   CORE_PUBLIC_ID   ไฟล์ core_public   (setupCoreSheets() สร้างให้ถ้ายังไม่มี)
+ *   CORE_PRIVATE_ID  ไฟล์ core_private
+ * ใช้งาน: setupCoreSheets() ครั้งเดียว -> dryRunShadowSync() -> runShadowSync()
+ */
+
+var DROP_MISSING_ = { section_instructors: true, exam_schedules: true };
+var SYSTEM_COLUMNS_ = { id: 1, created_at: 1, updated_at: 1, deleted_at: 1, import_batch_id: 1 };
+
+function compareColumnsFor_(table) {
+  return CORE_TABLES[table].columns.filter(function (c) { return !SYSTEM_COLUMNS_[c]; });
+}
+
+function removeMissing_(table) {
+  var t = CORE_TABLES[table];
+  if (!t.softDelete) return null;
+  return function (row, now) {
+    if (row.is_manual === '1' || row.deleted_at) return row; // ตอนที่คณะเพิ่มเองไม่ถูกลบตอนซิงก์
+    var next = {};
+    Object.keys(row).forEach(function (c) { next[c] = row[c]; });
+    next.deleted_at = now; next.updated_at = now;
+    if (table === 'persons') next.is_active = '0';
+    return next;
+  };
+}
+
+/**
+ * ตัวขับ ETL (ล้วน: ทุก IO ผ่าน io)
+ * io = { readSource(name)->rows, readCore(table)->rows, writeCore(table, rows), now()->ISO, newId()->ulid }
+ * opts.dryRun = true -> ไม่เรียก writeCore
+ */
+function syncCore(io, opts) {
+  var dryRun = !!(opts && opts.dryRun), now = io.now(), startedAt = now;
+  var src = {};
+  Object.keys(SOURCE_REQUIRED_HEADERS).forEach(function (n) { src[n] = io.readSource(n); });
+
+  var report = { tables: {}, rejected: [], dryRun: dryRun };
+  var batchId = io.newId();
+  var lookups = {};
+
+  function run(table, incoming, extra) {
+    var existing = io.readCore(table);
+    var plan = planUpsert(existing, incoming, {
+      keyColumns: CORE_NATURAL_KEYS[table], compareColumns: compareColumnsFor_(table), now: now,
+      newId: io.newId, softDelete: CORE_TABLES[table].softDelete, onMissing: removeMissing_(table),
+      dropMissing: !!DROP_MISSING_[table]
+    });
+    if (!dryRun) io.writeCore(table, plan.rows);
+    report.tables[table] = plan.stats;
+    report.tables[table].read = incoming.length;
+    if (extra && extra.length) { report.rejected = report.rejected.concat(extra); report.tables[table].rejected = extra.length; }
+    return plan.rows;
+  }
+  function idMap(rows, keyFn) { var m = {}; rows.forEach(function (r) { if (!r.deleted_at) m[keyFn(r)] = r.id; }); return m; }
+
+  var terms = run('terms', buildTerms(src));
+  var termMap = {}; terms.forEach(function (r) { termMap[r.source_term_id] = r.id; });
+  var courses = run('courses', buildCourses(src));
+  var courseMap = idMap(courses, function (r) { return r.course_code; });
+  var termIdByText = function (t) { return termMap[t] || ''; };
+
+  var secBuilt = buildSections(src, { termId: termIdByText, courseId: function (c) { return courseMap[c] || ''; } });
+  secBuilt.rows.forEach(function (r) { r.import_batch_id = batchId; });
+  var sections = run('sections', secBuilt.rows, secBuilt.rejected);
+  var sectionByKey = idMap(sections, function (r) { return r.section_key; });
+  var sectionByLegacy = idMap(sections, function (r) { return r.legacy_section_key; });
+
+  var persons = run('persons', buildPersons(src));
+  var personByEmail = idMap(persons, function (r) { return r.email; });
+  var students = run('students', buildStudents(src));
+  var studentByCode = idMap(students, function (r) { return r.student_code; });
+
+  var enr = buildEnrollments(src, { sectionId: function (k) { return sectionByKey[k] || ''; }, studentId: function (c) { return studentByCode[c] || ''; } });
+  enr.rows.forEach(function (r) { r.import_batch_id = batchId; });
+  run('enrollments', enr.rows, enr.rejected);
+
+  var si = buildSectionInstructors(src, { sectionId: function (k) { return sectionByKey[k] || ''; }, personId: function (e) { return personByEmail[e] || ''; } });
+  run('section_instructors', si.rows, si.rejected);
+
+  var rounds = run('exam_rounds', buildExamRounds(src, { termId: termIdByText }));
+  var roundByCode = idMap(rounds, function (r) { return r.code; });
+  var sch = buildExamSchedules(src, { roundId: function (c) { return roundByCode[c] || ''; }, sectionIdByLegacy: function (k) { return sectionByLegacy[k] || ''; } });
+  run('exam_schedules', sch.rows, sch.rejected);
+
+  report.batchId = batchId;
+  report.rejectedCount = report.rejected.length;
+  if (!dryRun) {
+    var totals = { read: 0, written: 0 };
+    Object.keys(report.tables).forEach(function (t) {
+      var s = report.tables[t]; totals.read += s.read; totals.written += s.inserted + s.updated + s.restored + s.removed;
+    });
+    var status = report.rejectedCount ? 'partial' : 'ok';
+    var batches = io.readCore('import_batches');
+    batches.push({ id: batchId, source_system: 'E', target_table: 'ALL', started_at: startedAt, finished_at: io.now(),
+      rows_read: String(totals.read), rows_written: String(totals.written), rows_rejected: String(report.rejectedCount),
+      status: status, note: JSON.stringify(report.tables).slice(0, 2000), created_at: now, updated_at: now });
+    io.writeCore('import_batches', batches);
+    var audit = io.readCore('audit_logs');
+    audit.push({ id: io.newId(), actor_person_id: '', action: 'etl_sync', entity_table: 'ALL', entity_id: batchId,
+      old_value: '', new_value: JSON.stringify({ rejected: report.rejectedCount, tables: report.tables }).slice(0, 4000),
+      reason: 'shadow sync', created_at: now });
+    io.writeCore('audit_logs', audit);
+  }
+  return report;
+}
+
+/* ───────────── อะแดปเตอร์ Apps Script (ไม่ถูกเรียกในเทสต์ Node) ───────────── */
+
+function prop_(name) {
+  var v = PropertiesService.getScriptProperties().getProperty(name);
+  if (!v) throw new Error('ยังไม่ได้ตั้งค่า Script Property: ' + name);
+  return v;
+}
+
+function coreFile_(table) {
+  return SpreadsheetApp.openById(prop_(CORE_TABLES[table].file === 'public' ? 'CORE_PUBLIC_ID' : 'CORE_PRIVATE_ID'));
+}
+
+function fmtDate_(d, pattern) { return Utilities.formatDate(d, Session.getScriptTimeZone() || 'Asia/Bangkok', pattern); }
+
+function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
+  var last = sheet.getLastRow(), cols = sheet.getLastColumn();
+  if (cols < 1) throw new Error('ชีต ' + sheet.getName() + ' ไม่มีหัวคอลัมน์');
+  var values = sheet.getRange(1, 1, Math.max(last, 1), cols).getValues();
+  var headers = values[0].map(function (h) { return String(h).trim(); });
+  var missing = missingHeaders(headers, requiredHeaders);
+  if (missing.length) throw new Error('ชีต ' + sheet.getName() + ' หัวคอลัมน์ไม่ตรง ขาด: ' + missing.join(', '));
+  if (strictHeaders && headers.join('|') !== requiredHeaders.join('|')) {
+    throw new Error('ชีต ' + sheet.getName() + ' ลำดับ/ชุดหัวคอลัมน์ไม่ตรง schema Core');
+  }
+  var out = [];
+  for (var i = 1; i < values.length; i++) {
+    var row = {}, empty = true;
+    headers.forEach(function (h, j) {
+      var t = cellToText(h, values[i][j], fmtDate_);
+      if (t !== '') empty = false;
+      row[h] = t;
+    });
+    if (!empty) out.push(row);
+  }
+  return out;
+}
+
+function realIo_() {
+  var src = SpreadsheetApp.openById(prop_('SRC_EXAM_ID'));
+  return {
+    readSource: function (name) {
+      var sh = src.getSheetByName(name);
+      if (!sh) throw new Error('ไม่พบชีตต้นทาง ' + name);
+      return readSheetAsText_(sh, SOURCE_REQUIRED_HEADERS[name], false);
+    },
+    readCore: function (table) {
+      var sh = coreFile_(table).getSheetByName(table);
+      if (!sh) throw new Error('ยังไม่มีชีต ' + table + ' ให้รัน setupCoreSheets() ก่อน');
+      return readSheetAsText_(sh, CORE_TABLES[table].columns, true);
+    },
+    writeCore: function (table, rows) {
+      var sh = coreFile_(table).getSheetByName(table), cols = CORE_TABLES[table].columns;
+      var data = rows.map(function (r) { return cols.map(function (c) { return textToCell(c, r[c] === undefined ? '' : r[c]); }); });
+      var oldLast = sh.getLastRow();
+      if (oldLast > 1) sh.getRange(2, 1, oldLast - 1, cols.length).clearContent();
+      if (data.length) sh.getRange(2, 1, data.length, cols.length).setValues(data);
+    },
+    now: function () { return new Date().toISOString(); },
+    newId: function () { return newUlid(Date.now(), function () { return Math.random(); }); }
+  };
+}
+
+function withLock_(fn) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('มีการซิงก์อื่นกำลังทำงานอยู่ ลองใหม่ภายหลัง');
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+function dryRunShadowSync() { return withLock_(function () { var r = syncCore(realIo_(), { dryRun: true }); Logger.log(JSON.stringify(r, null, 1)); return r; }); }
+function runShadowSync() { return withLock_(function () { var r = syncCore(realIo_(), { dryRun: false }); Logger.log(JSON.stringify(r, null, 1)); return r; }); }
+
+/** สร้าง/ตรวจชีต Core: ถ้ามีชีตอยู่แล้วแต่หัวไม่ตรง -> หยุด ไม่เขียนทับ */
+function setupCoreSheets() {
+  var props = PropertiesService.getScriptProperties();
+  ['public', 'private'].forEach(function (kind) {
+    var key = kind === 'public' ? 'CORE_PUBLIC_ID' : 'CORE_PRIVATE_ID', id = props.getProperty(key), ss;
+    if (id) ss = SpreadsheetApp.openById(id);
+    else { ss = SpreadsheetApp.create('core_' + kind); props.setProperty(key, ss.getId()); }
+    var first = true;
+    Object.keys(CORE_TABLES).forEach(function (table) {
+      var def = CORE_TABLES[table]; if (def.file !== kind) return;
+      var sh = ss.getSheetByName(table);
+      if (!sh) sh = first && ss.getSheets().length === 1 && ss.getSheets()[0].getLastRow() === 0 ? ss.getSheets()[0].setName(table) : ss.insertSheet(table);
+      first = false;
+      if (sh.getLastRow() === 0 && sh.getLastColumn() === 0) {
+        sh.getRange(1, 1, 1, def.columns.length).setValues([def.columns]);
+      } else {
+        var h = sh.getRange(1, 1, 1, def.columns.length).getValues()[0].map(String);
+        if (h.join('|') !== def.columns.join('|')) throw new Error('ชีต ' + table + ' มีอยู่แล้วแต่หัวคอลัมน์ไม่ตรง schema — ไม่เขียนทับ');
+      }
+      sh.setFrozenRows(1);
+      var rows = Math.max(sh.getMaxRows() - 1, 1);
+      def.columns.forEach(function (c, i) {
+        var fmt = isTimestampColumn(c) ? 'dd/MM/yyyy HH:mm' : isDateColumn(c) ? 'dd/MM/yyyy' : isTimeColumn(c) ? 'HH:mm' : '@';
+        sh.getRange(2, i + 1, rows, 1).setNumberFormat(fmt);
+      });
+    });
+  });
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { syncCore: syncCore, compareColumnsFor_: compareColumnsFor_ };
+}
