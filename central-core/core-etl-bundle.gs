@@ -650,7 +650,15 @@ function coreFile_(table) {
   return SpreadsheetApp.openById(prop_(CORE_TABLES[table].file === 'public' ? 'CORE_PUBLIC_ID' : 'CORE_PRIVATE_ID'));
 }
 
-function fmtDate_(d, pattern) { return Utilities.formatDate(d, Session.getScriptTimeZone() || 'Asia/Bangkok', pattern); }
+/**
+ * จัดรูปแบบวันที่ตาม "โซนเวลาของไฟล์ชีตที่อ่าน" ไม่ใช่โซนเวลาของสคริปต์
+ * ค่า Date ของเซลล์วันที่ถูกสร้างจากเที่ยงคืนตามโซนเวลาของไฟล์ ถ้าจัดรูปแบบด้วยโซนอื่น (เช่นสคริปต์ตั้งเป็น
+ * America/* ) วันสอบจะเลื่อนไป 1 วัน — เคยเกิดจริงกับ exam_schedules ทุกแถว
+ */
+function makeFmt_(sheet) {
+  var tz = sheet.getParent().getSpreadsheetTimeZone() || 'Asia/Bangkok';
+  return function (d, pattern) { return Utilities.formatDate(d, tz, pattern); };
+}
 
 function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
   var last = sheet.getLastRow(), cols = sheet.getLastColumn();
@@ -660,6 +668,7 @@ function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
   // คอลัมน์เวลาล้วน (Start_Time) ต้องอ่านเป็นข้อความที่แสดง: ค่า Date ของเวลาล้วนอยู่ที่ปี 1899 ซึ่ง
   // เขตเวลา Asia/Bangkok ในอดีตเป็น +6:42 ทำให้ formatDate ได้เวลาเพี้ยน (เจอใน e-EXAM มาแล้ว)
   var display = range.getDisplayValues();
+  var fmt = makeFmt_(sheet);
   var headers = values[0].map(function (h) { return String(h).trim(); });
   var missing = missingHeaders(headers, requiredHeaders);
   if (missing.length) throw new Error('ชีต ' + sheet.getName() + ' หัวคอลัมน์ไม่ตรง ขาด: ' + missing.join(', '));
@@ -670,7 +679,7 @@ function readSheetAsText_(sheet, requiredHeaders, strictHeaders) {
   for (var i = 1; i < values.length; i++) {
     var row = {}, empty = true;
     headers.forEach(function (h, j) {
-      var t = cellToText(h, isTimeColumn(h) ? display[i][j] : values[i][j], fmtDate_);
+      var t = cellToText(h, isTimeColumn(h) ? display[i][j] : values[i][j], fmt);
       if (t !== '') empty = false;
       row[h] = t;
     });
