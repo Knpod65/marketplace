@@ -167,6 +167,9 @@ function realIo_() {
     writeCore: function (table, rows) {
       var sh = coreFile_(table).getSheetByName(table), cols = CORE_TABLES[table].columns;
       var data = rows.map(function (r) { return cols.map(function (c) { return textToCell(c, r[c] === undefined ? '' : r[c]); }); });
+      // วัน/เวลาเก็บเป็นข้อความเสมอ: ตั้งรูปแบบ '@' ก่อนเขียน ไม่งั้น Sheets จะแปลง '2026-08-28' เป็นวันที่เอง
+      var allRows = Math.max(sh.getMaxRows() - 1, 1);
+      cols.forEach(function (c, i) { sh.getRange(2, i + 1, allRows, 1).setNumberFormat('@'); });
       var oldLast = sh.getLastRow();
       if (oldLast > 1) sh.getRange(2, 1, oldLast - 1, cols.length).clearContent();
       if (data.length) sh.getRange(2, 1, data.length, cols.length).setValues(data);
@@ -207,8 +210,7 @@ function setupCoreSheets() {
       sh.setFrozenRows(1);
       var rows = Math.max(sh.getMaxRows() - 1, 1);
       def.columns.forEach(function (c, i) {
-        var fmt = isTimestampColumn(c) ? 'dd/MM/yyyy HH:mm' : isDateColumn(c) ? 'dd/MM/yyyy' : isTimeColumn(c) ? 'HH:mm' : '@';
-        sh.getRange(2, i + 1, rows, 1).setNumberFormat(fmt);
+        sh.getRange(2, i + 1, rows, 1).setNumberFormat('@'); // ทุกคอลัมน์เป็นข้อความ รวมวัน/เวลา (ดู textToCell)
       });
     });
   });

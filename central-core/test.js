@@ -50,11 +50,11 @@ t('กัน formula injection', () => {
   assert.strictEqual(R.neutralizeFormula('=IMPORTXML(1)'), "'=IMPORTXML(1)"); assert.strictEqual(R.neutralizeFormula('+66123'), '+66123');
   assert.strictEqual(R.neutralizeFormula('-5'), '-5'); assert.strictEqual(R.neutralizeFormula('ปกติ'), 'ปกติ');
 });
-t('วัน/เวลา: ไปกลับไม่เพี้ยนวัน (เที่ยงคืนไทย)', () => {
-  const d = R.textToCell('exam_date', '2026-12-11'); assert.strictEqual(R.cellToText('exam_date', d, fmt), '2026-12-11');
-  assert.strictEqual(R.cellToText('start_time', new Date(1899, 11, 30, 9, 5), fmt), '09:05');
-  assert.strictEqual(R.cellToText('start_time', '9:05', fmt), '09:05');
-  const ts = R.textToCell('open_at', '2026-12-11T16:59:00.000Z'); assert.strictEqual(R.cellToText('open_at', ts, fmt), '2026-12-11T16:59:00.000Z');
+t('วัน/เวลา: Core เก็บเป็นข้อความ ISO ไม่ผ่านค่า Date (ไม่ขึ้นกับโซนเวลา)', () => {
+  assert.strictEqual(R.textToCell('exam_date', '2026-12-11'), '2026-12-11'); assert.strictEqual(R.textToCell('open_at', '2026-12-11T16:59:00.000Z'), '2026-12-11T16:59:00.000Z');
+  assert.strictEqual(R.textToCell('start_time', '09:05'), '09:05'); assert.strictEqual(R.textToCell('note', '=1+1'), "'=1+1");
+  assert.strictEqual(R.cellToText('exam_date', '2026-12-11', fmt), '2026-12-11'); assert.strictEqual(R.cellToText('open_at', '2026-12-11T16:59:00.000Z', fmt), '2026-12-11T16:59:00.000Z');
+  assert.strictEqual(R.cellToText('start_time', new Date(1899, 11, 30, 9, 5), fmt), '09:05'); assert.strictEqual(R.cellToText('start_time', '9:05', fmt), '09:05');
 });
 t('หัวคอลัมน์ตรวจตามชื่อ ไม่ตามตำแหน่ง', () => {
   assert.deepStrictEqual(R.missingHeaders(['b', 'a', 'x'], ['a', 'b']), []); assert.deepStrictEqual(R.missingHeaders(['a'], ['a', 'b']), ['b']);

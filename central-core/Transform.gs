@@ -142,19 +142,16 @@ function cellToText(header, value, fmt) {
   return text;
 }
 
-/** ข้อความมาตรฐาน -> ค่าที่จะเขียนลงเซลล์ */
+/**
+ * ข้อความมาตรฐาน -> ค่าที่จะเขียนลงเซลล์ Core
+ * Core เก็บวัน/เวลา/timestamp เป็นข้อความ ISO ทั้งหมด (คอลัมน์ต้องตั้งรูปแบบ '@'):
+ *   *_at = ISO UTC · *_date/*_on = yyyy-MM-dd · *_time = HH:mm
+ * เหตุผล: การเขียนค่า Date ลงชีตแล้วอ่านกลับคลาดตามโซนเวลาของไฟล์ (ไฟล์ Core = UTC, สคริปต์ = Asia/Bangkok
+ * ทำให้ _at เลื่อน -7 ชม. และ exam_date เลื่อน -1 วัน) ข้อความไม่ขึ้นกับโซนเวลาและโหลดเข้า MySQL ได้ตรงๆ
+ */
 function textToCell(header, text) {
   if (text === '' || text === null || text === undefined) return '';
-  if (isTimestampColumn(header)) {
-    var d = new Date(text);
-    return isNaN(d.getTime()) ? neutralizeFormula(text) : d;
-  }
-  if (isDateColumn(header)) {
-    var m = String(text).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    // new Date(y,m,d) ใช้เขตเวลาของโปรเจกต์ (Asia/Bangkok) = เที่ยงคืนไทย
-    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : neutralizeFormula(text);
-  }
-  return neutralizeFormula(text);
+  return neutralizeFormula(String(text));
 }
 
 /** ตรวจหัวคอลัมน์ตามชื่อ (ไม่ใช้ตำแหน่ง) คืนรายการคอลัมน์ที่ขาด */

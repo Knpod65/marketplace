@@ -226,19 +226,16 @@ function cellToText(header, value, fmt) {
   return text;
 }
 
-/** ข้อความมาตรฐาน -> ค่าที่จะเขียนลงเซลล์ */
+/**
+ * ข้อความมาตรฐาน -> ค่าที่จะเขียนลงเซลล์ Core
+ * Core เก็บวัน/เวลา/timestamp เป็นข้อความ ISO ทั้งหมด (คอลัมน์ต้องตั้งรูปแบบ '@'):
+ *   *_at = ISO UTC · *_date/*_on = yyyy-MM-dd · *_time = HH:mm
+ * เหตุผล: การเขียนค่า Date ลงชีตแล้วอ่านกลับคลาดตามโซนเวลาของไฟล์ (ไฟล์ Core = UTC, สคริปต์ = Asia/Bangkok
+ * ทำให้ _at เลื่อน -7 ชม. และ exam_date เลื่อน -1 วัน) ข้อความไม่ขึ้นกับโซนเวลาและโหลดเข้า MySQL ได้ตรงๆ
+ */
 function textToCell(header, text) {
   if (text === '' || text === null || text === undefined) return '';
-  if (isTimestampColumn(header)) {
-    var d = new Date(text);
-    return isNaN(d.getTime()) ? neutralizeFormula(text) : d;
-  }
-  if (isDateColumn(header)) {
-    var m = String(text).match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    // new Date(y,m,d) ใช้เขตเวลาของโปรเจกต์ (Asia/Bangkok) = เที่ยงคืนไทย
-    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : neutralizeFormula(text);
-  }
-  return neutralizeFormula(text);
+  return neutralizeFormula(String(text));
 }
 
 /** ตรวจหัวคอลัมน์ตามชื่อ (ไม่ใช้ตำแหน่ง) คืนรายการคอลัมน์ที่ขาด */
@@ -698,6 +695,9 @@ function realIo_() {
     writeCore: function (table, rows) {
       var sh = coreFile_(table).getSheetByName(table), cols = CORE_TABLES[table].columns;
       var data = rows.map(function (r) { return cols.map(function (c) { return textToCell(c, r[c] === undefined ? '' : r[c]); }); });
+      // วัน/เวลาเก็บเป็นข้อความเสมอ: ตั้งรูปแบบ '@' ก่อนเขียน ไม่งั้น Sheets จะแปลง '2026-08-28' เป็นวันที่เอง
+      var allRows = Math.max(sh.getMaxRows() - 1, 1);
+      cols.forEach(function (c, i) { sh.getRange(2, i + 1, allRows, 1).setNumberFormat('@'); });
       var oldLast = sh.getLastRow();
       if (oldLast > 1) sh.getRange(2, 1, oldLast - 1, cols.length).clearContent();
       if (data.length) sh.getRange(2, 1, data.length, cols.length).setValues(data);
@@ -738,8 +738,7 @@ function setupCoreSheets() {
       sh.setFrozenRows(1);
       var rows = Math.max(sh.getMaxRows() - 1, 1);
       def.columns.forEach(function (c, i) {
-        var fmt = isTimestampColumn(c) ? 'dd/MM/yyyy HH:mm' : isDateColumn(c) ? 'dd/MM/yyyy' : isTimeColumn(c) ? 'HH:mm' : '@';
-        sh.getRange(2, i + 1, rows, 1).setNumberFormat(fmt);
+        sh.getRange(2, i + 1, rows, 1).setNumberFormat('@'); // ทุกคอลัมน์เป็นข้อความ รวมวัน/เวลา (ดู textToCell)
       });
     });
   });

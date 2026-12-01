@@ -9,6 +9,7 @@
 - **ที่มา** = `ระบบ.ชีต.คอลัมน์` ของระบบเดิม (E=e-EXAM, C=changePeriod, S=seachingEexam, R=ReportExam, O=e-Overloadpay); `—` = สร้างใหม่ใน Core
 - คอลัมน์ร่วมของทุกตาราง (ไม่ซ้ำในแต่ละตาราง): `created_at` timestamp N · `updated_at` timestamp N · และ `deleted_at` timestamp Y เฉพาะตารางที่ระบุว่า "soft delete"
 - ชนิดมาตรฐาน: `ulid` = `CHAR(26)`, `thai_text` = `VARCHAR(n) utf8mb4_unicode_ci`
+- **วัน/เวลาในชีต Core เก็บเป็นข้อความ ISO** (`*_at` = ISO UTC, `*_date`/`*_on` = `yyyy-MM-dd`, `*_time` = `HH:mm`) ไม่ใช่ค่า Date ของ Sheets เพราะการเขียน/อ่านค่า Date คลาดตามโซนเวลาของไฟล์ (พบจริง: _at เลื่อน -7 ชม., exam_date เลื่อน -1 วัน) ตอนย้ายขึ้น MySQL แปลงเป็น DATE/TIME/TIMESTAMP ตอนโหลด
 - ค่าอนุญาตของ enum อยู่ที่ §14
 
 ## 1. terms — ภาคการศึกษา (soft delete ไม่ใช้)
