@@ -13,7 +13,7 @@
 | `Reconcile.gs` | Phase 2: `reconcileCore` (ฟังก์ชันล้วน) ตรวจเทียบ Core กับต้นทางจาก "ข้อความที่แสดงในชีต" |
 | `Etl.gs` | ตัวขับซิงก์ (`syncCore`) + อะแดปเตอร์ Apps Script (`setupCoreSheets`, `dryRunShadowSync`, `runShadowSync`) |
 | `core-etl-bundle.gs` | ไฟล์รวม 4 ไฟล์ข้างบน วางใน Apps Script ไฟล์เดียว (สร้างด้วย `node central-core/build-bundle.js`) |
-| `test.js` | เทสต์ 24 เคส ข้อมูลสมมติ: `TZ=Asia/Bangkok node central-core/test.js` |
+| `test.js` | เทสต์ 27 เคส ข้อมูลสมมติ: `TZ=Asia/Bangkok node central-core/test.js` |
 
 ## วิธีติดตั้ง (ทำเอง ครั้งเดียว)
 1. สร้างโปรเจกต์ Apps Script **ใหม่** (แยกจาก e-EXAM) แล้ววางเนื้อหา `core-etl-bundle.gs` ทั้งไฟล์ลงใน `Code.gs` (ไฟล์เดียวจบ)
@@ -30,6 +30,12 @@
 - ซิงก์ซ้ำชุดเดิม ไม่มีแถว inserted/updated/removed
 - หัวคอลัมน์ต้นทางไม่ drift (ETL หยุดและบอกคอลัมน์ที่ขาด)
 - `rejected` อธิบายได้ทุกแถว
+
+## Phase 2.5 — ห้องและที่นั่ง (จาก PUB_Search)
+เพิ่ม Script Property **`SRC_PUB_ID`** = ไฟล์ PUB_Search (ถ้าไม่ตั้ง ETL ข้ามขั้นนี้) แล้วรัน `runShadowSync()` → `rooms` + `exam_seat_assignments`
+- ที่นั่งผูกกับตารางสอบด้วย (รอบ, รหัสวิชา, ตอน) PUB ไม่มี lab: ถ้าตรงหลาย lab ใช้วัน-เวลาช่วยตัดสิน ถ้ายังกำกวมจะปฏิเสธ (ไม่เดา) และรายงานเป็นจำนวนแถวต่อรายวิชา-ตอน
+- `rooms` จาก PUB มีแค่รหัส/ชื่อ (ห้องคณะอื่นที่มี `(คณะ…)` ต่อท้ายถูกทำเครื่องหมาย `is_borrowed`) ความจุ/ตึกจะมาจาก changePeriod ทีหลัง
+- `runReconcile()` เพิ่มการเทียบกับ PUB: ห้องตรงกัน, ที่นั่งที่เข้า Core ไม่ได้, และ **วัน-เวลาที่นั่ง (ที่ประกาศ) ตรงกับตารางสอบทางการหรือไม่**
 
 ## Phase 2 — ตรวจเทียบ (อ่านอย่างเดียว)
 รัน `runReconcile()` ใน editor แล้วดู Execution log: สรุป PASS/FAIL/WATCH ต่อหัวข้อ (ตอน, นักศึกษา, ลงทะเบียน, บุคลากร, ผู้สอน, รอบสอบ, ตารางสอบ, ความสมบูรณ์ของ Core)

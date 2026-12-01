@@ -166,7 +166,9 @@
 | exam_schedule_id | ulid | N | FK, UQ(1) | | S.(รหัสวิชา,ตอน,วันที่สอบ,เวลาสอบ) |
 | student_id | ulid | N | FK, UQ(2) | | S.รหัสนักศึกษา |
 | room_id | ulid | N | FK | | S.ห้องสอบ |
-| seat_no | VARCHAR(8) | Y | | | — |
+| seat_no | VARCHAR(8) | Y | | PUB ไม่มีเลขที่นั่ง จึงว่างไว้ก่อน (changePeriod.Seat_Assignments มี Seat_Seq) | — |
+
+ที่มา Phase 2.5: แถวมาจาก `PUB_Search.exam_seat_public` ผูกกับ exam_schedule ด้วย (รอบ, รหัสวิชา, ตอน) — ห้ามเดาเมื่อกำกวม (หลาย lab) จะปฏิเสธ เมื่อได้ ID ฐานข้อมูล changePeriod แล้วจะเปลี่ยนแหล่งหลักเป็น Seat_Assignments และใช้ PUB เป็นตัวตรวจเทียบ
 
 มุมมอง `v_exam_seat_public` = ฟิลด์ 7 ตัวเดิมของหน้าค้นหา: student_code, full_name, course_code, sec, exam_date, exam_time (`start-end`), room_name
 

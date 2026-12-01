@@ -53,6 +53,8 @@ var CORE_NATURAL_KEYS = {
   courses: ['course_code'],
   sections: ['section_key'],
   exam_schedules: ['exam_round_id', 'section_id'],
+  rooms: ['room_code'],
+  exam_seat_assignments: ['exam_schedule_id', 'student_id'],
   persons: ['email'],
   students: ['student_code'],
   enrollments: ['section_id', 'student_id'],

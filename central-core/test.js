@@ -4,7 +4,7 @@ const vm = require('vm'), fs = require('fs'), path = require('path'), assert = r
 const ctx = { console, JSON, Date, Math };
 vm.createContext(ctx);
 ['Schema.gs', 'Transform.gs', 'Build.gs', 'Reconcile.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
-const R = vm.runInContext('({reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
+const R = vm.runInContext('({buildRooms,reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
 const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 
@@ -100,7 +100,7 @@ const mkSrc = () => ({
     { Id: 'S2', Session_ID: '2/2569-MID', Section_Key: '2/2569-MID|900202|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: 'proposed', Locked_At: '' },
     { Id: 'S3', Session_ID: '2/2569-MID', Section_Key: '2/2569-MID|111111|001|000', Exam_Date: '2026-12-20', Start_Time: '9:00', End_Time: '12:00', Status: 'draft', Locked_At: '' }]
 });
-const mkIo = (src, core) => { let i = 0, writes = 0; return { readSource: n => JSON.parse(JSON.stringify(src[n])), readCore: tb => JSON.parse(JSON.stringify(core[tb] || [])),
+const mkIo = (src, core, pub) => { let i = 0, writes = 0; return { readPub: pub ? () => JSON.parse(JSON.stringify(pub)) : undefined, readSource: n => JSON.parse(JSON.stringify(src[n])), readCore: tb => JSON.parse(JSON.stringify(core[tb] || [])),
   writeCore: (tb, rows) => { writes++; core[tb] = JSON.parse(JSON.stringify(rows)); }, now: () => '2026-12-01T00:00:00.000Z', newId: () => 'ID' + String(++i).padStart(4, '0'), get writes() { return writes; } }; };
 
 t('ETL: dry run ไม่เขียนอะไร', () => {
@@ -200,5 +200,38 @@ t('reconcile: ผลลัพธ์ไม่มีชื่อ อีเมล �
   const c = fresh(); c.exam_schedules[0].exam_date = '2026-12-19'; c.enrollments.pop();
   const txt = JSON.stringify(R.reconcileCore(toDisp(mkSrc()), c));
   ['teacher.a@example.org', 'นักศึกษา หนึ่ง', '6600000001', '6600000002', 'อาจารย์ ตัวอย่าง'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
+});
+// ---------- Phase 2.5: ห้อง + ที่นั่ง จาก PUB ----------
+const mkPub = () => [
+  { student_id: '6600000001', course_code: '900101', sec: '001', exam_date: '2026-12-20', start_time: '9:00', end_time: '12:00', room_code: 'R101', room_name: 'R 101', exam_round_id: '2/2569-MID' },
+  { student_id: '6600000001', course_code: '900202', sec: '1', exam_date: '2026-12-20', start_time: '09:00', end_time: '12:00', room_code: 'ECB.9(คณะเศรษฐศาสตร์)', room_name: 'ECB 9', exam_round_id: '2/2569-MID' },
+  { student_id: '6600000002', course_code: '900101', sec: '002', exam_date: '2026-12-20', start_time: '9:00', end_time: '12:00', room_code: 'R101', room_name: 'R 101', exam_round_id: '2/2569-MID' },
+  { student_id: 'NOPE00001', course_code: '900101', sec: '001', exam_date: '2026-12-20', start_time: '9:00', end_time: '12:00', room_code: 'R101', room_name: 'R 101', exam_round_id: '2/2569-MID' }];
+const withPub = () => { const c = {}, rep = R.syncCore(mkIo(mkSrc(), c, mkPub()), { dryRun: false }); return { c, rep }; };
+t('PUB: สร้างห้อง (ห้องคณะอื่นถูกทำเครื่องหมายยืม) และผูกที่นั่งกับตารางสอบ', () => {
+  const { c, rep } = withPub();
+  assert.strictEqual(c.rooms.length, 2); const ecb = c.rooms.find(r => r.room_code.startsWith('ECB')); assert.strictEqual(ecb.is_borrowed, '1'); assert.strictEqual(ecb.owner_faculty, 'เศรษฐศาสตร์');
+  assert.strictEqual(c.exam_seat_assignments.length, 2, JSON.stringify(rep.tables.exam_seat_assignments));
+  const txt = JSON.stringify(rep.rejected); assert.ok(txt.includes('ไม่พบตารางสอบ') && txt.includes('ไม่พบนักศึกษา'));
+  ['6600000001', '6600000002', 'NOPE00001'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
+  assert.strictEqual(rep.seatRowsRejected, 2);
+});
+t('PUB: ไม่ตั้ง PUB = ข้ามขั้นห้อง/ที่นั่ง; ซิงก์ซ้ำที่นั่งได้ผลเดิม', () => {
+  const c0 = {}, r0 = R.syncCore(mkIo(mkSrc(), c0), { dryRun: false }); assert.strictEqual(r0.pubSkipped, true); assert.ok(!c0.rooms);
+  const { c } = withPub(); const before = JSON.stringify(c.exam_seat_assignments);
+  const r2 = R.syncCore(mkIo(mkSrc(), c, mkPub()), { dryRun: false });
+  assert.strictEqual(JSON.stringify(c.exam_seat_assignments), before); assert.ok(r2.tables.exam_seat_assignments.inserted === 0 && r2.tables.exam_seat_assignments.updated === 0);
+  assert.ok(r2.tables.rooms.unchanged === 2);
+});
+t('reconcile+PUB: ผ่าน (WATCH ที่นั่งที่เข้าไม่ได้), จับห้องไม่ตรง, เทียบวัน-เวลาที่นั่งกับตารางทางการ', () => {
+  const { c } = withPub(); const d = toDisp(mkSrc());
+  d.PUB_exam_seat_public = mkPub();
+  let rep = R.reconcileCore(d, c); assert.strictEqual(rep.ok, true, JSON.stringify(rep.checks.filter(x => x.status === 'FAIL')));
+  assert.strictEqual(status(rep, 'ยังไม่เข้า Core'), 'WATCH'); assert.strictEqual(status(rep, 'ห้องตรง PUB'), 'PASS'); assert.strictEqual(status(rep, 'วัน-เวลาในที่นั่ง'), 'PASS');
+  const d2 = toDisp(mkSrc()); d2.PUB_exam_seat_public = mkPub(); d2.PUB_exam_seat_public[0].exam_date = '2026-12-21';
+  rep = R.reconcileCore(d2, c); assert.strictEqual(status(rep, 'วัน-เวลาในที่นั่ง'), 'WATCH'); assert.ok(JSON.stringify(rep.checks).includes('PUB=2026-12-21'));
+  const c2 = JSON.parse(JSON.stringify(c)); c2.exam_seat_assignments[0].room_id = c2.rooms.find(r => r.room_code !== 'R101').id;
+  assert.strictEqual(status(R.reconcileCore(d, c2), 'ห้องตรง PUB'), 'FAIL');
+  const txt = JSON.stringify(R.reconcileCore(d, c)); ['6600000001', 'นักศึกษา หนึ่ง', 'NOPE00001'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
 });
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');

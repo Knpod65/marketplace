@@ -181,6 +181,47 @@ function reconcileCore(srcDisp, core) {
   add('exam_schedules: วัน/เวลาสอบตรงค่าที่แสดงในต้นทาง (ทุกแถว)', shBad.length ? 'FAIL' : 'PASS',
     { sourceRows: srcSchKeys.length, coreRows: core.exam_schedules.length, mismatches: shBad.length }, shBad);
 
+  // 7.5) ห้อง + ที่นั่ง เทียบกับ PUB_Search.exam_seat_public (ถ้ามีข้อมูล PUB) — ไม่แสดงรหัสนักศึกษา สรุปเป็นรายวิชา-ตอน
+  if (srcDisp.PUB_exam_seat_public) {
+    var roomById = {}; (core.rooms || []).forEach(function (r) { roomById[r.id] = r; });
+    var schedById = {}; core.exam_schedules.forEach(function (x) { schedById[x.id] = x; });
+    var coreSeats = {}, coreByRound = {};
+    (core.exam_seat_assignments || []).forEach(function (x) {
+      var sc = schedById[x.exam_schedule_id], sec = sc && secById[sc.section_id], rd = sc && roundById[sc.exam_round_id], st = stuById[x.student_id];
+      if (!sc || !sec || !rd || !st) return;
+      var p = sec.legacy_section_key.split('|');
+      coreSeats[rd.code + '|' + p[1] + '|' + p[2] + '|' + st.student_code] = {
+        room: (roomById[x.room_id] || {}).room_code || '', date: sc.exam_date, start: sc.start_time, end: sc.end_time, label: rd.code + ' ' + p[1] + ' ตอน ' + p[2] };
+      coreByRound[rd.code] = (coreByRound[rd.code] || 0) + 1;
+    });
+    var pubSeats = {}, pubByRound = {};
+    srcDisp.PUB_exam_seat_public.forEach(function (r) {
+      var rd = parseRoundId(r.exam_round_id), id = normalizeText(r.student_id); if (!rd || !id) return;
+      var course = normalizeText(r.course_code), sec = normalizeSectionPart(r.sec);
+      var key = rd.code + '|' + course + '|' + sec + '|' + id;
+      if (pubSeats[key]) return;
+      pubSeats[key] = { room: normalizeText(r.room_code), date: normalizeDateText(r.exam_date), start: cellToText('start_time', r.start_time, null),
+        end: cellToText('end_time', r.end_time, null), label: rd.code + ' ' + course + ' ตอน ' + sec };
+      pubByRound[rd.code] = (pubByRound[rd.code] || 0) + 1;
+    });
+    function groupCount(keys, pick) { var g = {}; keys.forEach(function (k) { var l = pick(k); g[l] = (g[l] || 0) + 1; }); return Object.keys(g).map(function (l) { return l + ' × ' + g[l]; }); }
+    var sdf = diff(Object.keys(pubSeats), Object.keys(coreSeats));
+    add('ที่นั่ง: Core มีที่นั่งที่ไม่มีใน PUB (ผิดปกติ)', sdf.onlyB.length ? 'FAIL' : 'PASS', sdf.onlyB.length, groupCount(sdf.onlyB, function (k) { return coreSeats[k].label; }));
+    add('เฝ้าระวัง: ที่นั่งใน PUB ที่ยังไม่เข้า Core (ไม่มีตารางสอบ/ตอนใน Core)', sdf.onlyA.length ? 'WATCH' : 'PASS',
+      { pubByRound: pubByRound, coreByRound: coreByRound, notInCore: sdf.onlyA.length }, groupCount(sdf.onlyA, function (k) { return pubSeats[k].label; }));
+    var common = Object.keys(pubSeats).filter(function (k) { return coreSeats[k]; });
+    var roomBad = common.filter(function (k) { return pubSeats[k].room !== coreSeats[k].room; });
+    add('ที่นั่ง: ห้องตรง PUB (คู่ที่มีทั้งสองฝั่ง)', roomBad.length ? 'FAIL' : 'PASS', { compared: common.length, mismatches: roomBad.length },
+      groupCount(roomBad, function (k) { return pubSeats[k].label + ' PUB=' + pubSeats[k].room + ' core=' + coreSeats[k].room; }));
+    var dtBad = common.filter(function (k) { var a = pubSeats[k], b = coreSeats[k]; return a.date !== b.date || a.start !== b.start || a.end !== b.end; });
+    add('เฝ้าระวัง: วัน-เวลาในที่นั่ง (PUB) ตรงกับตารางสอบทางการใน Core หรือไม่', dtBad.length ? 'WATCH' : 'PASS', { rows: dtBad.length },
+      groupCount(dtBad, function (k) { var a = pubSeats[k], b = coreSeats[k]; return a.label + ' PUB=' + a.date + ' ' + a.start + '-' + a.end + ' / ตารางทางการ=' + b.date + ' ' + b.start + '-' + b.end; }));
+    var pubRooms = {}; srcDisp.PUB_exam_seat_public.forEach(function (r) { var c = normalizeText(r.room_code); if (c) pubRooms[c] = true; });
+    var coreRooms = {}; (core.rooms || []).forEach(function (r) { coreRooms[r.room_code] = true; });
+    var rmd = diff(Object.keys(pubRooms), Object.keys(coreRooms));
+    add('rooms: ห้องที่ปรากฏใน PUB มีใน Core ครบ', rmd.onlyA.length ? 'FAIL' : 'PASS', { pub: Object.keys(pubRooms).length, core: Object.keys(coreRooms).length, missingInCore: rmd.onlyA.length }, rmd.onlyA);
+  }
+
   // 8) ความสมบูรณ์ภายใน Core
   var ids = {};
   ['terms', 'courses', 'sections', 'students', 'exam_rounds'].forEach(function (t) { ids[t] = setOf(core[t].map(function (r) { return r.id; })); });

@@ -191,8 +191,63 @@ function buildExamSchedules(src, ctx) {
   return { rows: out, rejected: rejected };
 }
 
+/** ต้นทางที่ 2: PUB_Search.exam_seat_public (ที่นั่งที่นักศึกษาเห็นจริง) อ่านเป็นข้อความที่แสดง */
+var PUB_REQUIRED_HEADERS = ['student_id', 'course_code', 'sec', 'exam_date', 'start_time', 'end_time', 'room_code', 'room_name', 'exam_round_id'];
+
+/** รับ yyyy-MM-dd หรือ dd/MM/yyyy -> yyyy-MM-dd ไม่เช่นนั้นคืนค่าว่าง */
+function normalizeDateText(text) {
+  var t = String(text === undefined || text === null ? '' : text).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  return parseDisplayDate(t, false) || '';
+}
+
+/**
+ * ห้อง: แยกจาก PUB (รหัส+ชื่อ) — ข้อมูลรายละเอียด (ความจุ ตึก ฯลฯ) จะมาจาก changePeriod.Rooms ทีหลัง
+ * ห้องของคณะอื่นมีวงเล็บท้ายรหัส เช่น 'ECB.2201(คณะเศรษฐศาสตร์)' -> is_borrowed=1, owner_faculty='เศรษฐศาสตร์'
+ */
+function buildRooms(pubRows) {
+  var seen = {}, out = [];
+  pubRows.forEach(function (r) {
+    var code = normalizeText(r.room_code); if (!code || seen[code]) return;
+    seen[code] = true;
+    var m = code.match(/\(คณะ([^)]*)\)\s*$/);
+    out.push({ room_code: code, name: normalizeText(r.room_name) || code, building: '', floor: '', zone: '',
+      owner_faculty: m ? m[1].trim() : '', is_borrowed: m ? '1' : '0', capacity: '', exam_capacity: '', opener_side: '',
+      contact_name: '', contact_phone: '', notes: '', is_active: '1' });
+  });
+  return out;
+}
+
+/**
+ * ที่นั่ง: ผูกแต่ละแถวของ PUB เข้ากับ exam_schedule ด้วย (รอบ, รหัสวิชา, ตอน) — PUB ไม่มี lab จึงถ้าตรงหลาย lab
+ * ใช้วัน-เวลาในแถวช่วยตัดสิน ถ้ายังกำกวมจะปฏิเสธ (ไม่เดา)
+ * ctx.findSchedule(roundCode, course, sec, date, start) -> {id}|{ambiguous:true}|null
+ * ctx.studentId(code)  ctx.roomId(code)
+ * คืน rejected เป็นข้อความรวมนับ ไม่ระบุรหัสนักศึกษา
+ */
+function buildSeats(pubRows, ctx) {
+  var out = [], seen = {}, rej = {}, rejN = 0;
+  function reject(msg) { rej[msg] = (rej[msg] || 0) + 1; rejN++; }
+  pubRows.forEach(function (r) {
+    var rd = parseRoundId(r.exam_round_id), code = normalizeText(r.course_code), sec = normalizeSectionPart(r.sec);
+    if (!rd) { reject('seat: exam_round_id ไม่ถูกต้อง "' + normalizeText(r.exam_round_id) + '"'); return; }
+    var stid = ctx.studentId(normalizeText(r.student_id));
+    if (!stid) { reject('seat: ไม่พบนักศึกษาใน Core (รอบ ' + rd.code + ')'); return; }
+    var rid = ctx.roomId(normalizeText(r.room_code));
+    if (!rid) { reject('seat: ไม่พบห้อง "' + normalizeText(r.room_code) + '"'); return; }
+    var sch = ctx.findSchedule(rd.code, code, sec, normalizeDateText(r.exam_date), cellToText('start_time', r.start_time, null));
+    if (!sch) { reject('seat: ไม่พบตารางสอบของ ' + rd.code + ' ' + code + ' ตอน ' + sec); return; }
+    if (sch.ambiguous) { reject('seat: ตารางสอบกำกวม (หลาย lab) ' + rd.code + ' ' + code + ' ตอน ' + sec); return; }
+    var k = sch.id + '|' + stid;
+    if (seen[k]) { reject('seat: ซ้ำ (นักศึกษาคนเดียวกัน ตารางสอบเดียวกัน)'); return; }
+    seen[k] = true;
+    out.push({ exam_schedule_id: sch.id, student_id: stid, room_id: rid, seat_no: '' });
+  });
+  return { rows: out, rejectedRows: rejN, rejected: Object.keys(rej).map(function (m) { return m + ' × ' + rej[m] + ' แถว'; }) };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { SOURCE_REQUIRED_HEADERS: SOURCE_REQUIRED_HEADERS, buildTerms: buildTerms, buildCourses: buildCourses,
+  module.exports = { PUB_REQUIRED_HEADERS: PUB_REQUIRED_HEADERS, buildRooms: buildRooms, buildSeats: buildSeats, normalizeDateText: normalizeDateText, SOURCE_REQUIRED_HEADERS: SOURCE_REQUIRED_HEADERS, buildTerms: buildTerms, buildCourses: buildCourses,
     buildSections: buildSections, buildPersons: buildPersons, buildStudents: buildStudents, buildEnrollments: buildEnrollments,
     buildSectionInstructors: buildSectionInstructors, buildExamRounds: buildExamRounds, buildExamSchedules: buildExamSchedules };
 }
