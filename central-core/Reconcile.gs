@@ -95,12 +95,18 @@ function reconcileCore(srcDisp, core) {
   // student_count (ต้นทางวิชา-ตอน) เทียบกับจำนวนลงทะเบียนจริงใน Core = ข้อมูลเฝ้าระวัง (ไม่ใช่ความผิดของ ETL)
   var perSec = {};
   Object.keys(coreEnr).forEach(function (k) { var s = k.split('#')[0]; perSec[s] = (perSec[s] || 0) + 1; });
-  var mism = [];
+  var mism = [], mismByTerm = {}, termsWithEnr = {};
+  Object.keys(coreEnrByTerm).forEach(function (t) { termsWithEnr[t] = true; });
   Object.keys(coreSections).forEach(function (k) {
     var s = coreSections[k]; if (s.is_manual === '1') return;
-    var n = perSec[k] || 0; if (n !== Number(s.student_count)) mism.push(k + ' count=' + s.student_count + ' ลงทะเบียน=' + n);
+    var n = perSec[k] || 0, t = termOfLegacy(k);
+    mismByTerm[t] = mismByTerm[t] || { sections: 0, withoutAnyEnrollment: 0, countDiffers: 0 };
+    mismByTerm[t].sections++;
+    if (n !== Number(s.student_count)) { mismByTerm[t][n === 0 ? 'withoutAnyEnrollment' : 'countDiffers']++; mism.push(k + ' count=' + s.student_count + ' ลงทะเบียน=' + n); }
   });
-  add('เฝ้าระวัง: student_count ของตอน vs จำนวนลงทะเบียนจริง (ต้นทางเอง)', mism.length ? 'WATCH' : 'PASS', mism.length, mism);
+  var noEnrTerms = Object.keys(mismByTerm).filter(function (t) { return !termsWithEnr[t]; });
+  add('เฝ้าระวัง: student_count ของตอน vs จำนวนลงทะเบียนจริง (ต้นทางเอง)', mism.length ? 'WATCH' : 'PASS',
+    { total: mism.length, byTerm: mismByTerm, termsWithNoStudentsImport: noEnrTerms }, mism);
 
   // 4) บุคลากร
   var srcPersons = {};
