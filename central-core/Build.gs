@@ -59,7 +59,7 @@ function buildSections(src, ctx) {
     var rd = parseRoundId(termText); if (rd) termText = rd.termId;
     var term = parseTermId(termText);
     var code = normalizeText(r.Course_Code);
-    if (!term || !code) { rejected.push('section: Session_ID/Course_Code ไม่ถูกต้อง'); return; }
+    if (!term || !code) { rejected.push('section: Session_ID/Term_ID/Course_Code ไม่ถูกต้อง (' + (isManual ? 'Manual_Sections' : 'Courses_Import') + ' term="' + termText + '" course="' + code + '")'); return; }
     var termId = ctx.termId(termText), courseId = ctx.courseId(code);
     if (!termId || !courseId) { rejected.push('section: ไม่พบ term/course ของ ' + code); return; }
     var legacy = legacySectionKey(termText, code, r.Sec, r.Lab);

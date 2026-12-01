@@ -80,6 +80,7 @@ function syncCore(io, opts) {
 
   var si = buildSectionInstructors(src, { sectionId: function (k) { return sectionByKey[k] || ''; }, personId: function (e) { return personByEmail[e] || ''; } });
   run('section_instructors', si.rows, si.rejected);
+  report.unmatchedInstructors = si.rows.filter(function (r) { return !r.person_id; }).length; // ผู้สอนที่ยังจับคู่กับ persons ไม่ได้ (ใช้ตรวจใน Phase 2)
 
   var rounds = run('exam_rounds', buildExamRounds(src, { termId: termIdByText, now: now }));
   var roundByCode = idMap(rounds, function (r) { return r.code; });

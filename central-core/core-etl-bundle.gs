@@ -365,7 +365,7 @@ function buildSections(src, ctx) {
     var rd = parseRoundId(termText); if (rd) termText = rd.termId;
     var term = parseTermId(termText);
     var code = normalizeText(r.Course_Code);
-    if (!term || !code) { rejected.push('section: Session_ID/Course_Code ไม่ถูกต้อง'); return; }
+    if (!term || !code) { rejected.push('section: Session_ID/Term_ID/Course_Code ไม่ถูกต้อง (' + (isManual ? 'Manual_Sections' : 'Courses_Import') + ' term="' + termText + '" course="' + code + '")'); return; }
     var termId = ctx.termId(termText), courseId = ctx.courseId(code);
     if (!termId || !courseId) { rejected.push('section: ไม่พบ term/course ของ ' + code); return; }
     var legacy = legacySectionKey(termText, code, r.Sec, r.Lab);
@@ -585,6 +585,7 @@ function syncCore(io, opts) {
 
   var si = buildSectionInstructors(src, { sectionId: function (k) { return sectionByKey[k] || ''; }, personId: function (e) { return personByEmail[e] || ''; } });
   run('section_instructors', si.rows, si.rejected);
+  report.unmatchedInstructors = si.rows.filter(function (r) { return !r.person_id; }).length; // ผู้สอนที่ยังจับคู่กับ persons ไม่ได้ (ใช้ตรวจใน Phase 2)
 
   var rounds = run('exam_rounds', buildExamRounds(src, { termId: termIdByText, now: now }));
   var roundByCode = idMap(rounds, function (r) { return r.code; });
