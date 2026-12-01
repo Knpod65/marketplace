@@ -1,0 +1,6 @@
+**/*
+!appsscript.json
+!Schema.gs
+!Transform.gs
+!Build.gs
+!Etl.gs

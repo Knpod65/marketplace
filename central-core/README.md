@@ -29,3 +29,13 @@
 - ซิงก์ซ้ำชุดเดิม ไม่มีแถว inserted/updated/removed
 - หัวคอลัมน์ต้นทางไม่ drift (ETL หยุดและบอกคอลัมน์ที่ขาด)
 - `rejected` อธิบายได้ทุกแถว
+
+## ติดตั้งด้วย clasp (ทางเลือก แทนการวางโค้ดเอง) — ใช้ใน Codespaces / VS Code terminal ได้
+ทำครั้งเดียว ในโฟลเดอร์ `central-core/` (ไฟล์ `appsscript.json` และ `.claspignore` เตรียมไว้แล้ว: ส่งขึ้นเฉพาะ 4 ไฟล์ `.gs`, **ไม่ส่งไฟล์ bundle** เพราะจะประกาศตัวแปรซ้ำ)
+1. เปิด https://script.google.com/home/usersettings แล้วเปิด **Google Apps Script API**
+2. `npm i -g @google/clasp`
+3. `clasp login --no-localhost` (เปิดลิงก์ในเบราว์เซอร์ที่ล็อกอิน Google ของคุณ แล้ววางโค้ดที่ได้กลับใน terminal) — ทำใน terminal ของคุณเอง ไม่ต้องส่งรหัสให้ใคร
+4. `clasp create --type standalone --title core-etl --rootDir .`
+5. `clasp push`
+6. `clasp open` แล้วตั้ง Script Properties (`SRC_EXAM_ID`, `CORE_PUBLIC_ID`, `CORE_PRIVATE_ID`) และรัน `setupCoreSheets` → `dryRunShadowSync`
+อย่า commit ไฟล์ `.clasp.json` และ `~/.clasprc.json` (มี ID โปรเจกต์/โทเคน)
