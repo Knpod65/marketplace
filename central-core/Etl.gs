@@ -264,7 +264,7 @@ function runShadowSync() { return withLock_(function () { var r = syncCore(realI
  * Phase 2: ตรวจเทียบ Core กับต้นทาง (อ่านอย่างเดียว ไม่เขียนอะไร) — ดู Reconcile.gs
  * รายงานใน Logs มีเฉพาะจำนวนและรหัสวิชา/ตอน ไม่มีชื่อ อีเมล หรือรหัสนักศึกษา
  */
-function runReconcile() {
+function reconcileNow_() {
   var src = SpreadsheetApp.openById(prop_('SRC_EXAM_ID')), io = realIo_(), disp = {};
   Object.keys(SOURCE_REQUIRED_HEADERS).forEach(function (n) {
     var sh = src.getSheetByName(n); if (!sh) throw new Error('ไม่พบชีตต้นทาง ' + n);
@@ -280,10 +280,43 @@ function runReconcile() {
   var core = {};
   ['terms', 'exam_rounds', 'courses', 'sections', 'persons', 'students', 'enrollments', 'section_instructors', 'exam_schedules', 'rooms', 'exam_seat_assignments', 'v_exam_seat_public']
     .forEach(function (t) { core[t] = io.readCore(t); });
-  var rep = reconcileCore(disp, core);
+  return reconcileCore(disp, core);
+}
+
+function logReconcile_(rep) {
   Logger.log('สรุป: ' + JSON.stringify(rep.summary) + ' · ok=' + rep.ok);
   rep.checks.forEach(function (c) { Logger.log('[' + c.status + '] ' + c.name + ' — ' + JSON.stringify(c.detail) + (c.samples.length ? ' ตัวอย่าง: ' + JSON.stringify(c.samples) : '')); });
-  return rep;
+}
+
+function runReconcile() { var rep = reconcileNow_(); logReconcile_(rep); return rep; }
+
+/** สรุปผลซิงก์ในบรรทัดเดียวต่อรอบ: ตาราง +เพิ่ม ~แก้ -ลบ (ไม่นับ unchanged) */
+function compactSync_(rep) {
+  var parts = [], quiet = true;
+  Object.keys(rep.tables).forEach(function (t) {
+    var s = rep.tables[t], n = s.inserted + s.updated + s.removed + s.restored;
+    if (n) { quiet = false; parts.push(t + ' +' + s.inserted + ' ~' + s.updated + ' -' + s.removed + (s.restored ? ' ↺' + s.restored : '')); }
+  });
+  return (quiet ? 'ไม่มีการเปลี่ยนแปลงทุกตาราง (ผ่านเกณฑ์ idempotent)' : parts.join(' · ')) +
+    ' | rejected=' + rep.rejectedCount + ' seatRowsRejected=' + (rep.seatRowsRejected || 0) + ' unmatchedInstructors=' + rep.unmatchedInstructors +
+    (rep.seatView ? ' seatView=' + rep.seatView.rows : '');
+}
+
+/**
+ * รันทุกขั้นของการตรวจ Core ในครั้งเดียว: ซิงก์ รอบที่ 1 → ซิงก์ รอบที่ 2 (ต้องไม่มีการเปลี่ยนแปลง) → ตรวจเทียบ
+ * ใช้เวลาราว 2–3 นาที (จำกัดของ Apps Script คือ 6 นาที) รายงานในบันทึกสั้นพอคัดลอกส่งได้ ไม่มีชื่อหรือรหัสบุคคล
+ */
+function runAllChecks() {
+  return withLock_(function () {
+    var r1 = syncCore(realIo_(), { dryRun: false });
+    Logger.log('ซิงก์รอบ 1: ' + compactSync_(r1));
+    var r2 = syncCore(realIo_(), { dryRun: false });
+    Logger.log('ซิงก์รอบ 2: ' + compactSync_(r2));
+    if (r1.rejected && r1.rejected.length) Logger.log('rejected: ' + JSON.stringify(r1.rejected));
+    var rep = reconcileNow_();
+    logReconcile_(rep);
+    return { sync1: compactSync_(r1), sync2: compactSync_(r2), reconcile: rep.summary };
+  });
 }
 
 /** สร้าง/ตรวจชีต Core: ถ้ามีชีตอยู่แล้วแต่หัวไม่ตรง -> หยุด ไม่เขียนทับ */
