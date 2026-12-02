@@ -70,3 +70,8 @@
 - Script Properties ที่ต้องตั้ง: `PUB_COPY_ID` (สำเนา ต้องไม่ใช่ `SRC_PUB_ID`), `PUB_ROUND_LABEL` (เช่น `กลางภาค 2/2569`)
 - การเขียน PUB จริง (3b-5) ยังไม่มี ต้องอนุมัติแยก ดู `docs/central-data-phase3b-plan.md`
 - หลังแก้ ต้องรัน `node central-core/build-bundle.js` แล้ว `clasp push` ตามเดิม
+
+## Phase 5 เตรียมไว้: DDL ของ MySQL
+
+`node central-core/gen-mysql.js` สร้าง `docs/central-data-mysql.sql` จาก data dictionary (16 ตาราง, PK/UNIQUE/FK/CHECK ของ enum, ENGINE InnoDB utf8mb4) ไม่มีข้อมูลจริง ใช้เป็นต้นแบบ Laravel migration ได้ เทสต์ตรวจว่าทุกคอลัมน์ใน `Schema.gs` มีใน DDL
+ยังไม่ได้ลองรันบน MySQL จริง ตรวจไวยากรณ์ด้วยตัวแยก SQL เท่านั้น และยังไม่ตัดสินใจ ULID กับ auto-increment (ตอนนี้ใช้ `CHAR(26)` ตามเอกสารออกแบบ)

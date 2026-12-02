@@ -322,4 +322,17 @@ t('เผยแพร่: ข้อความ errors/warnings ไม่มี�
   const txt = JSON.stringify(PP(bad, [], { roundLabel: label }).errors.concat(PP(v, [], { roundLabel: label }).warnings));
   v.forEach(r => { assert.ok(!txt.includes(r.student_id)); assert.ok(!txt.includes(r.student_name)); });
 });
+
+// ---------- DDL MySQL (สร้างจาก dictionary) ----------
+t('DDL MySQL: มีทุกตารางและทุกคอลัมน์ของ Schema.gs (ยกเว้นมุมมอง) และตรงกับที่ gen-mysql.js สร้าง', () => {
+  require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'gen-mysql.js')]);
+  const sql = fs.readFileSync(path.join(__dirname, '../docs/central-data-mysql.sql'), 'utf8');
+  for (const [name, d] of Object.entries(R.CORE_TABLES)) {
+    if (d.derived) continue;
+    const m = sql.match(new RegExp('CREATE TABLE `' + name + '` \\(([\\s\\S]*?)\\) ENGINE'));
+    assert.ok(m, 'ไม่มีตาราง ' + name);
+    d.columns.forEach(c => assert.ok(m[1].includes('`' + c + '` '), name + '.' + c + ' ไม่มีใน DDL'));
+  }
+  assert.ok(!/(student_code|email)\s*=\s*'/.test(sql));
+});
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');

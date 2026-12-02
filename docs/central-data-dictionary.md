@@ -65,9 +65,9 @@
 | student_code | VARCHAR(16) | N | UQ | **ข้อความเสมอ** ห้ามแปลงเป็นตัวเลข (เลขศูนย์นำหน้า) | E.Students_Import.Student_ID / S.รหัสนักศึกษา |
 | given_name | VARCHAR(190) | N | | ชื่อตามทะเบียน (ช่อง NAME อาจรวมคำนำหน้า) | E.Students_Import.Name |
 | surname | VARCHAR(190) | Y | | นามสกุล (ช่อง SNAME; บางแถวว่างในต้นฉบับ) | E.Students_Import.SName |
+| major | VARCHAR(120) | Y | | สาขา | E.Students_Import.Major |
 
 กติกา: ข้อมูลของนักศึกษาหนึ่งคนที่อยู่หลายภาค = ภาคใหม่สุดชนะ ค่าว่างไม่ทับค่าเดิม · ชื่อเต็มที่แสดงในหน้าค้นหา = `given_name` + เว้นวรรค + `surname` (PUB.student_name)
-| major | VARCHAR(120) | Y | | สาขา | E.Students_Import.Major |
 
 ## 5. courses — รายวิชา
 
