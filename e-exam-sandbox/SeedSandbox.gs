@@ -1,6 +1,6 @@
 /**
  * SeedSandbox.gs — ข้อมูลสมมติสำหรับ "e-EXAM SANDBOX" (สำเนาแยกของ e-EXAM ที่มีชีตข้อมูลใหม่เปล่าของตัวเอง)
- * ห้ามวางไฟล์นี้ในโปรเจกต์ e-EXAM จริง ฟังก์ชันจะปฏิเสธเองถ้าไม่ได้ตั้ง SANDBOX_MODE หรือชีตข้อมูลเป็นของจริง
+ * ห้ามวางไฟล์นี้ในโปรเจกต์ e-EXAM จริง ฟังก์ชันจะปฏิเสธเองถ้าไม่ได้ตั้ง SANDBOX_MODE หรือชีตข้อมูลมีข้อมูลที่ไม่ใช่ของสมมติ
  *
  * Script Properties ที่ต้องตั้งในโปรเจกต์ sandbox:
  *   SANDBOX_MODE           = true
@@ -8,13 +8,26 @@
  *   SANDBOX_TEACHER_EMAIL  = อีเมลที่คุณรับรหัส OTP ได้อีกอัน (จะเป็นอาจารย์ทดสอบ) — ใช้อีเมลเดียวกับแอดมินก็ได้
  * ข้อมูลทั้งหมดเป็นของสมมติ (วิชา TEST…, นักศึกษา T…) รันซ้ำได้ ไม่สร้างแถวซ้ำ
  */
-var PRODUCTION_DATA_SPREADSHEET_ID_ = '1DCHVxVwkAupIiYBI22JB9MMAON0BFbtH9FWR6JaZXdM';   // ไฟล์ e-EXAM Data จริง — sandbox ต้องไม่ใช่ไฟล์นี้
+/** กันรันผิดโปรเจกต์โดยไม่ต้องฝัง ID ของจริง: ชีตข้อมูลที่มีแถวซึ่ง "ไม่ใช่ข้อมูลสมมติของ sandbox" = ของจริง หยุดทันที */
+function assertSandboxWorkbookIsEmptyOrSandbox_() {
+  var importSheets = ['Courses_Import', 'Registrations_Import', 'Students_Import'];
+  importSheets.forEach(function (name) {
+    var sh = getTargetSpreadsheet_().getSheetByName(name);
+    if (!sh || sh.getLastRow() < 2) return;
+    var headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(function (h) { return String(h).trim(); });
+    var bi = headers.indexOf('Import_Batch_ID');
+    var vals = sh.getRange(2, 1, sh.getLastRow() - 1, headers.length).getValues();
+    for (var i = 0; i < vals.length; i++) {
+      if (bi === -1 || String(vals[i][bi]).trim() !== 'SANDBOX') throw new Error('หยุด: ชีต ' + name + ' มีข้อมูลที่ไม่ใช่ข้อมูลสมมติของ sandbox — นี่น่าจะเป็นชีตข้อมูลจริง');
+    }
+  });
+}
 
 function seedSandbox() {
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty('SANDBOX_MODE') !== 'true') throw new Error('หยุด: ไม่ได้ตั้ง SANDBOX_MODE=true (กันรันผิดโปรเจกต์)');
   var ss = getTargetSpreadsheet_();
-  if (ss.getId() === PRODUCTION_DATA_SPREADSHEET_ID_) throw new Error('หยุด: โปรเจกต์นี้ชี้ไปที่ชีตข้อมูลของจริง');
+  assertSandboxWorkbookIsEmptyOrSandbox_();   // ตรวจก่อนเขียนอะไรทั้งสิ้น
   setupSystem();   // สร้างชีตว่างครบทุกแท็บของ sandbox (ปลอดภัย รันซ้ำได้)
 
   var admin = String(props.getProperty('SANDBOX_ADMIN_EMAIL') || '').trim().toLowerCase();
