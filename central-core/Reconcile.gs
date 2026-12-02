@@ -68,7 +68,10 @@ function reconcileCore(srcDisp, core) {
   var srcStu = {}, srcEnr = {}, srcEnrByTerm = {};
   (srcDisp.Students_Import || []).forEach(function (r) {
     var t = coerceTermText(r.Session_ID), id = normalizeText(r.Student_ID); if (!id || !parseTermId(t)) return;
-    srcStu[id] = { name: normalizeText(r.Name), major: normalizeText(r.Major) };
+    // ข้อมูลล่าสุดต่อคน: ภาคใหม่สุดชนะ ค่าว่างไม่ทับค่าเดิม (ตรรกะเดียวกับ ETL แต่เขียนแยก)
+    var rk = termRank(t), nv = { name: normalizeText(r.Name), sname: normalizeText(r.SName), major: normalizeText(r.Major) }, cu = srcStu[id];
+    if (!cu) srcStu[id] = { rank: rk, name: nv.name, sname: nv.sname, major: nv.major };
+    else { ['name', 'sname', 'major'].forEach(function (f) { if (nv[f] && (rk > cu.rank || !cu[f])) cu[f] = nv[f]; }); if (rk > cu.rank) cu.rank = rk; }
     var key = legacySectionKey(t, r.Course_Code, r.Sec, r.Lab) + '#' + id;
     if (!srcEnr[key]) { srcEnr[key] = true; srcEnrByTerm[t] = (srcEnrByTerm[t] || 0) + 1; }
   });
@@ -78,8 +81,8 @@ function reconcileCore(srcDisp, core) {
   add('students: จำนวนและชุดรหัสตรงต้นทาง', stuDiff.onlyA.length || stuDiff.onlyB.length ? 'FAIL' : 'PASS',
     { src: Object.keys(srcStu).length, core: Object.keys(coreStu).length, onlySrc: stuDiff.onlyA.length, onlyCore: stuDiff.onlyB.length });
   var attr = 0;
-  Object.keys(srcStu).forEach(function (id) { var c = coreStu[id]; if (c && (c.full_name !== srcStu[id].name || c.major !== srcStu[id].major)) attr++; });
-  add('students: ชื่อ/สาขาตรงต้นทาง (นับจำนวนที่ต่าง)', attr ? 'FAIL' : 'PASS', attr);
+  Object.keys(srcStu).forEach(function (id) { var c = coreStu[id]; if (c && (c.given_name !== srcStu[id].name || c.surname !== srcStu[id].sname || c.major !== srcStu[id].major)) attr++; });
+  add('students: ชื่อ/นามสกุล/สาขาตรงต้นทาง ข้อมูลล่าสุดต่อคน (นับจำนวนที่ต่าง)', attr ? 'FAIL' : 'PASS', attr);
 
   var coreEnr = {}, coreEnrByTerm = {};
   active(core.enrollments).forEach(function (e) {
@@ -95,15 +98,16 @@ function reconcileCore(srcDisp, core) {
   // student_count (ต้นทางวิชา-ตอน) เทียบกับจำนวนลงทะเบียนจริงใน Core = ข้อมูลเฝ้าระวัง (ไม่ใช่ความผิดของ ETL)
   var perSec = {};
   Object.keys(coreEnr).forEach(function (k) { var s = k.split('#')[0]; perSec[s] = (perSec[s] || 0) + 1; });
-  var mism = [], mismByTerm = {}, termsWithEnr = {};
+  var mism = [], mismFirst = [], mismByTerm = {}, termsWithEnr = {};
   Object.keys(coreEnrByTerm).forEach(function (t) { termsWithEnr[t] = true; });
   Object.keys(coreSections).forEach(function (k) {
     var s = coreSections[k]; if (s.is_manual === '1') return;
     var n = perSec[k] || 0, t = termOfLegacy(k);
     mismByTerm[t] = mismByTerm[t] || { sections: 0, withoutAnyEnrollment: 0, countDiffers: 0 };
     mismByTerm[t].sections++;
-    if (n !== Number(s.student_count)) { mismByTerm[t][n === 0 ? 'withoutAnyEnrollment' : 'countDiffers']++; mism.push(k + ' count=' + s.student_count + ' ลงทะเบียน=' + n); }
+    if (n !== Number(s.student_count)) { mismByTerm[t][n === 0 ? 'withoutAnyEnrollment' : 'countDiffers']++; (n === 0 ? mism : mismFirst).push(k + ' count=' + s.student_count + ' ลงทะเบียน=' + n); }
   });
+  mism = mismFirst.concat(mism);   // ตอนที่มีรายชื่อแต่จำนวนไม่ตรง (น่าสนใจกว่า) แสดงก่อน
   var noEnrTerms = Object.keys(mismByTerm).filter(function (t) { return !termsWithEnr[t]; });
   add('เฝ้าระวัง: student_count ของตอน vs จำนวนลงทะเบียนจริง (ต้นทางเอง)', mism.length ? 'WATCH' : 'PASS',
     { total: mism.length, byTerm: mismByTerm, termsWithNoStudentsImport: noEnrTerms }, mism);

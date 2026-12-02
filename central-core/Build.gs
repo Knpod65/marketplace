@@ -90,15 +90,25 @@ function buildPersons(src) {
   return out;
 }
 
+/** ลำดับภาค: ปี*10+ภาค (ใหม่กว่า = ใหญ่กว่า) */
+function termRank(termText) { var t = parseTermId(termText); return t ? t.academicYear * 10 + t.semester : 0; }
+
+/**
+ * นักศึกษา: ข้อมูลล่าสุดของแต่ละคน = จากภาคใหม่สุดที่มี โดยค่าที่ว่างไม่ทับค่าเดิมที่มี (เช่น ภาคใหม่ไม่มีสาขา ก็ยังเก็บสาขาจากภาคก่อน)
+ * given_name = NAME (ชื่อตามทะเบียน อาจรวมคำนำหน้า) · surname = SNAME (นามสกุล)
+ */
 function buildStudents(src) {
-  var seen = {}, out = [];
+  var byCode = {}, order = [];
   src.Students_Import.forEach(function (r) {
-    var code = normalizeText(r.Student_ID);
-    if (!code || seen[code]) return;
-    seen[code] = true;
-    out.push({ student_code: code, full_name: normalizeText(r.Name), short_name: normalizeText(r.SName), major: normalizeText(r.Major) });
+    var code = normalizeText(r.Student_ID); if (!code) return;
+    var rank = termRank(coerceTermText(r.Session_ID)), v = { given_name: normalizeText(r.Name), surname: normalizeText(r.SName), major: normalizeText(r.Major) };
+    var cur = byCode[code];
+    if (!cur) { byCode[code] = { rank: rank, v: v }; order.push(code); return; }
+    var newer = rank > cur.rank;
+    Object.keys(v).forEach(function (f) { if (v[f] && (newer || !cur.v[f])) cur.v[f] = v[f]; });
+    if (newer) cur.rank = rank;
   });
-  return out;
+  return order.map(function (code) { var v = byCode[code].v; return { student_code: code, given_name: v.given_name, surname: v.surname, major: v.major }; });
 }
 
 /** ctx.sectionId(coreKey)->id  ctx.studentId(code)->id */
@@ -301,7 +311,7 @@ function buildSeatView(core) {
   core.exam_seat_assignments.forEach(function (x) {
     var st = stu[x.student_id], sc = sec[x.section_id], rd = round[x.exam_round_id], rm = room[x.room_id];
     if (!st || !sc || !rd || !rm) return;
-    rows.push({ student_id: st.student_code, student_name: st.full_name, course_code: (course[sc.course_id] || {}).course_code || '', sec: sc.sec,
+    rows.push({ student_id: st.student_code, student_name: st.given_name + (st.surname ? ' ' + st.surname : ''), course_code: (course[sc.course_id] || {}).course_code || '', sec: sc.sec,
       exam_date: x.exam_date, exam_date_th: thaiLongDate(x.exam_date), start_time: x.start_time, end_time: x.end_time,
       room_code: rm.room_code, room_name: rm.name, exam_round_id: legacyRoundId(rd.code), round_label: roundLabel(rd.code) });
   });

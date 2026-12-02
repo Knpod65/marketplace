@@ -63,8 +63,10 @@
 |---|---|---|---|---|---|
 | id | ulid | N | PK | | — |
 | student_code | VARCHAR(16) | N | UQ | **ข้อความเสมอ** ห้ามแปลงเป็นตัวเลข (เลขศูนย์นำหน้า) | E.Students_Import.Student_ID / S.รหัสนักศึกษา |
-| full_name | VARCHAR(190) | N | | ชื่อ-นามสกุล | E.Students_Import.Name / S.ชื่อ-นามสกุล |
-| short_name | VARCHAR(80) | Y | | ชื่อสั้น | E.Students_Import.SName |
+| given_name | VARCHAR(190) | N | | ชื่อตามทะเบียน (ช่อง NAME อาจรวมคำนำหน้า) | E.Students_Import.Name |
+| surname | VARCHAR(190) | Y | | นามสกุล (ช่อง SNAME; บางแถวว่างในต้นฉบับ) | E.Students_Import.SName |
+
+กติกา: ข้อมูลของนักศึกษาหนึ่งคนที่อยู่หลายภาค = ภาคใหม่สุดชนะ ค่าว่างไม่ทับค่าเดิม · ชื่อเต็มที่แสดงในหน้าค้นหา = `given_name` + เว้นวรรค + `surname` (PUB.student_name)
 | major | VARCHAR(120) | Y | | สาขา | E.Students_Import.Major |
 
 ## 5. courses — รายวิชา
@@ -183,7 +185,7 @@
 | คอลัมน์ | ตัวอย่าง | ที่มา |
 |---|---|---|
 | student_id | รหัสนักศึกษา | students.student_code |
-| student_name | ชื่อ-นามสกุล | students.full_name |
+| student_name | ชื่อ-นามสกุล (`given_name surname`) | students.given_name + surname |
 | course_code / sec | `127716` / `001` | courses.course_code / sections.sec |
 | exam_date | `2026-10-19` | exam_seat_assignments.exam_date |
 | exam_date_th | `วันจันทร์ที่ 19 ตุลาคม 2569` | คำนวณจาก exam_date |

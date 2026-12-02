@@ -4,7 +4,7 @@ const vm = require('vm'), fs = require('fs'), path = require('path'), assert = r
 const ctx = { console, JSON, Date, Math };
 vm.createContext(ctx);
 ['Schema.gs', 'Transform.gs', 'Build.gs', 'Reconcile.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
-const R = vm.runInContext('({thaiLongDate,buildRooms,reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
+const R = vm.runInContext('({buildStudents,thaiLongDate,buildRooms,reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
 const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 
@@ -259,5 +259,21 @@ t('มุมมอง: 12 คอลัมน์ตาม PUB, เรียงต
   rp = R.reconcileCore(d2, core); assert.strictEqual(status(rp, 'เหมือน PUB ทุกคอลัมน์'), 'FAIL');
   const txt = JSON.stringify(rp.checks.find(x => x.name.includes('เหมือน PUB ทุกคอลัมน์'))); ['6600000001', '6600000002'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
   const d3 = JSON.parse(JSON.stringify(d)); d3.PUB_exam_seat_public.pop(); assert.strictEqual(status(R.reconcileCore(d3, core), 'เหมือน PUB ทุกคอลัมน์'), 'FAIL');
+});
+t('นักศึกษาหลายภาค: ภาคใหม่สุดชนะ ค่าว่างไม่ทับค่าเดิม', () => {
+  const rows = [
+    { Session_ID: '1/2569', Student_ID: 'S1', Name: 'เก่า', SName: 'สกุลเก่า', Major: 'สาขา ก' },
+    { Session_ID: '2/2569', Student_ID: 'S1', Name: 'ใหม่', SName: '', Major: '' },       // ภาคใหม่: ชื่อเปลี่ยน, สกุลและสาขาว่าง -> เก็บของเดิม
+    { Session_ID: '1/2569', Student_ID: 'S2', Name: 'ตอนเก่า', SName: 'ก', Major: 'สาขา ข' },
+    { Session_ID: '2/2568', Student_ID: 'S2', Name: 'ภาคเก่ากว่า', SName: 'ข', Major: 'สาขา ค' } // แถวภาคเก่ากว่ามาทีหลัง ต้องไม่ทับ
+  ];
+  const out = JSON.parse(JSON.stringify(R.buildStudents({ Students_Import: rows })));
+  const by = Object.fromEntries(out.map(x => [x.student_code, x]));
+  assert.deepStrictEqual(by.S1, { student_code: 'S1', given_name: 'ใหม่', surname: 'สกุลเก่า', major: 'สาขา ก' });
+  assert.deepStrictEqual(by.S2, { student_code: 'S2', given_name: 'ตอนเก่า', surname: 'ก', major: 'สาขา ข' });
+});
+t('มุมมอง: student_name = given_name + เว้นวรรค + surname (ว่างสกุลไม่มีช่องว่างท้าย)', () => {
+  const { c } = withPub(); const names = c.v_exam_seat_public.map(r => r.student_name);
+  assert.ok(names.includes('นักศึกษา หนึ่ง หนึ่ง')); assert.ok(names.every(n => n === n.trim()));
 });
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');

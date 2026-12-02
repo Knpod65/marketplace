@@ -102,7 +102,7 @@ erDiagram
 สิทธิ์ใช้งานของแต่ละแอป (role: admin/teacher ฯลฯ) **ไม่อยู่ใน persons** → ตาราง `app_roles` (5.3) เพื่อให้คนเดียวมีบทบาทต่างกันในแต่ละแอป
 
 **students** — นักศึกษา (ข้อมูลส่วนบุคคล แยกตารางเพื่อคุมสิทธิ์)
-`id`🔑, `student_code` (UNIQUE), `full_name`, `short_name`, `major`, timestamps, `deleted_at`
+`id`🔑, `student_code` (UNIQUE), `given_name`, `surname`, `major`, timestamps, `deleted_at`
 
 **courses** — รายวิชา
 `id`🔑, `course_code` (UNIQUE), `title_th`, `title_en`, `credits`, `course_tag`, timestamps

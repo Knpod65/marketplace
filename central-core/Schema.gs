@@ -30,7 +30,7 @@ var CORE_TABLES = {
     'id', 'email', 'display_name', 'unit', 'mobile', 'person_type', 'is_active', 'source_system',
     'created_at', 'updated_at', 'deleted_at'] },
   students: { file: 'private', softDelete: true, columns: [
-    'id', 'student_code', 'full_name', 'short_name', 'major', 'created_at', 'updated_at', 'deleted_at'] },
+    'id', 'student_code', 'given_name', 'surname', 'major', 'created_at', 'updated_at', 'deleted_at'] },
   enrollments: { file: 'private', softDelete: true, columns: [
     'id', 'section_id', 'student_id', 'registration_type', 'import_batch_id', 'created_at', 'updated_at', 'deleted_at'] },
   section_instructors: { file: 'private', softDelete: false, columns: [
