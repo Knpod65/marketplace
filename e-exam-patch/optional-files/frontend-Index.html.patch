@@ -1,0 +1,20 @@
+--- a/Index.html
++++ b/Index.html
+@@ -4260,13 +4260,10 @@
+     return isFileRound_() ? true : CENTRAL_EXAM_DATES.indexOf(x.date) !== -1;
+   }
+   if (n === 3) {
+-    if (!x.fileMode) return false;
+-    if (x.uploading) return false;   // ยังอัปโหลดไม่เสร็จ ยังไปต่อไม่ได้
+-    if (x.fileMode === 'self' || x.fileMode === 'later') return true;
+-    if (sharedSectionsFilled_(x)) return true;
+-    // นับเฉพาะไฟล์ที่เซิร์ฟเวอร์ยืนยันแล้วว่ามีจริง (มี id) ไฟล์ที่ยังอยู่แค่ในเบราว์เซอร์
+-    // ไม่นับ -- เดิมนับด้วย ทำให้ขั้นตอนขึ้นเครื่องหมายถูกทั้งที่ระบบยังไม่มีไฟล์
+-    return x.files.some(function(f){ return !!f.id; });
++    // ไฟล์ข้อสอบไม่บังคับ: ผ่านขั้นนี้ได้เสมอ (ยกเว้นกำลังอัปโหลดอยู่ หรือเลือก "ใช้ข้อสอบร่วม" แต่ยังไม่ระบุตอน)
++    if (x.uploading) return false;
++    if (x.fileMode === 'shared') return sharedSectionsFilled_(x);
++    return true;
+   }
+   if (n === 4) {
+     var m = x.materials;
