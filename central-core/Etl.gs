@@ -117,8 +117,12 @@ function syncCore(io, opts) {
         });
       }
     });
-    run('exam_seat_assignments', seats.rows, seats.rejected);
+    var seatRows = run('exam_seat_assignments', seats.rows, seats.rejected);
     report.seatRowsRejected = seats.rejectedRows;
+    // มุมมองให้หน้าค้นหา/รายงานผล (คอลัมน์เหมือน PUB) — สร้างใหม่ทั้งชีตจากข้อมูลที่ซิงก์แล้ว
+    var viewRows = buildSeatView({ exam_seat_assignments: seatRows, students: students, sections: sections, courses: courses, rounds: rounds, rooms: rooms });
+    if (!dryRun) io.writeCore('v_exam_seat_public', viewRows);
+    report.seatView = { rows: viewRows.length };
   } else { report.pubSkipped = true; }
 
   report.batchId = batchId;
@@ -274,7 +278,7 @@ function runReconcile() {
   }
   var um = src.getSheetByName('Unmatched_Instructors'); disp.Unmatched_Instructors = um ? readSheetDisplay_(um, null) : [];
   var core = {};
-  ['terms', 'exam_rounds', 'courses', 'sections', 'persons', 'students', 'enrollments', 'section_instructors', 'exam_schedules', 'rooms', 'exam_seat_assignments']
+  ['terms', 'exam_rounds', 'courses', 'sections', 'persons', 'students', 'enrollments', 'section_instructors', 'exam_schedules', 'rooms', 'exam_seat_assignments', 'v_exam_seat_public']
     .forEach(function (t) { core[t] = io.readCore(t); });
   var rep = reconcileCore(disp, core);
   Logger.log('สรุป: ' + JSON.stringify(rep.summary) + ' · ok=' + rep.ok);

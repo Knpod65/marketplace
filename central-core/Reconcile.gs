@@ -233,6 +233,31 @@ function reconcileCore(srcDisp, core) {
     add('rooms: ห้องที่ปรากฏใน PUB มีใน Core ครบ', rmd.onlyA.length ? 'FAIL' : 'PASS', { pub: Object.keys(pubRooms).length, core: Object.keys(coreRooms).length, missingInCore: rmd.onlyA.length }, rmd.onlyA);
   }
 
+  // 7.6) มุมมอง v_exam_seat_public ต้องเหมือน PUB ทุกคอลัมน์ (ใช้เป็นเกณฑ์ก่อนสลับหน้าค้นหาให้อ่านจาก Core)
+  if (srcDisp.PUB_exam_seat_public && core.v_exam_seat_public) {
+    var COLS = ['student_name', 'course_code', 'sec', 'exam_date', 'exam_date_th', 'start_time', 'end_time', 'room_code', 'room_name', 'exam_round_id', 'round_label'];
+    var vkey = function (r) { return [normalizeText(r.exam_round_id), normalizeText(r.course_code), normalizeSectionPart(r.sec), normalizeText(r.student_id)].join('|'); };
+    var norm = function (c, v) { var t = normalizeText(v); if (c === 'sec') return normalizeSectionPart(t); if (c === 'exam_date') return normalizeDateText(t); if (c === 'start_time' || c === 'end_time') return cellToText(c, t, null); return t; };
+    var pubV = {}, coreV = {};
+    srcDisp.PUB_exam_seat_public.forEach(function (r) { pubV[vkey(r)] = r; });
+    core.v_exam_seat_public.forEach(function (r) { coreV[vkey(r)] = r; });
+    var vd = diff(Object.keys(pubV), Object.keys(coreV));
+    var colBad = {}, colSample = {};
+    Object.keys(pubV).forEach(function (k) {
+      var a = pubV[k], b = coreV[k]; if (!b) return;
+      COLS.forEach(function (c) {
+        if (norm(c, a[c]) !== norm(c, b[c])) {
+          colBad[c] = (colBad[c] || 0) + 1;
+          if (!colSample[c] && c !== 'student_name') colSample[c] = c + ' ' + a.exam_round_id + ' ' + a.course_code + ' ตอน ' + a.sec + ': PUB="' + normalizeText(a[c]) + '" core="' + normalizeText(b[c]) + '"';
+        }
+      });
+    });
+    var pd = Object.keys(colBad).length || vd.onlyA.length || vd.onlyB.length;
+    add('v_exam_seat_public เหมือน PUB ทุกคอลัมน์ (เกณฑ์ก่อนสลับหน้าค้นหาให้อ่านจาก Core)', pd ? 'FAIL' : 'PASS',
+      { pubRows: Object.keys(pubV).length, viewRows: Object.keys(coreV).length, onlyInPub: vd.onlyA.length, onlyInView: vd.onlyB.length, columnMismatches: colBad },
+      Object.keys(colSample).map(function (c) { return colSample[c]; }));
+  }
+
   // 8) ความสมบูรณ์ภายใน Core
   var ids = {};
   ['terms', 'courses', 'sections', 'students', 'exam_rounds'].forEach(function (t) { ids[t] = setOf(core[t].map(function (r) { return r.id; })); });

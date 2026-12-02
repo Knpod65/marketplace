@@ -176,6 +176,24 @@
 
 กติกาคุณภาพ: ห้องต้องมีใน `rooms` · ห้ามเดาตอนเมื่อกำกวม · เมื่อได้ ID ฐานข้อมูล changePeriod แล้วจะเปลี่ยนแหล่งหลักเป็น Seat_Assignments และใช้ PUB เป็นตัวตรวจเทียบ
 
+## 11.5 v_exam_seat_public — มุมมองสำหรับหน้าค้นหา/รายงานผล (สร้างจาก exam_seat_assignments)
+
+ชีตที่ ETL **สร้างใหม่ทั้งชีตทุกครั้งที่ซิงก์** (ไม่ใช่ตารางต้นทาง ไม่มี id) คอลัมน์และรูปแบบตรงกับ `PUB_Search.exam_seat_public` ทุกตัว เพื่อให้หน้าค้นหา/ReportExam สลับมาอ่านได้โดยไม่แก้โค้ดอ่านข้อมูล (ตอนย้ายขึ้น MySQL = VIEW หรือ API)
+
+| คอลัมน์ | ตัวอย่าง | ที่มา |
+|---|---|---|
+| student_id | รหัสนักศึกษา | students.student_code |
+| student_name | ชื่อ-นามสกุล | students.full_name |
+| course_code / sec | `127716` / `001` | courses.course_code / sections.sec |
+| exam_date | `2026-10-19` | exam_seat_assignments.exam_date |
+| exam_date_th | `วันจันทร์ที่ 19 ตุลาคม 2569` | คำนวณจาก exam_date |
+| start_time / end_time | `13:00` / `16:00` | exam_seat_assignments |
+| room_code / room_name | `PSB1303` / `PSB 1303` | rooms.room_code / name |
+| exam_round_id | `1/2569-FINAL` (รหัสรอบแบบเดิม ไม่ใช่ ULID) | exam_rounds.code แปลงรูป |
+| round_label | `ปลายภาค 1/2569` | คำนวณจากรอบ |
+
+เกณฑ์ก่อนสลับหน้าค้นหาให้อ่านจากมุมมองนี้: `runReconcile` ต้องรายงาน "v_exam_seat_public เหมือน PUB ทุกคอลัมน์" = PASS (ไฟล์นี้มีข้อมูลบุคคล สิทธิ์เข้าถึงเท่า core_private)
+
 ## 12. ตารางระบบ
 
 **app_roles** (ที่มา E.Users.Role, C.System_Users)

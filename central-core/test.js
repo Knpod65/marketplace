@@ -4,14 +4,14 @@ const vm = require('vm'), fs = require('fs'), path = require('path'), assert = r
 const ctx = { console, JSON, Date, Math };
 vm.createContext(ctx);
 ['Schema.gs', 'Transform.gs', 'Build.gs', 'Reconcile.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
-const R = vm.runInContext('({buildRooms,reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
+const R = vm.runInContext('({thaiLongDate,buildRooms,reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
 const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
 
 // ---------- schema ↔ dictionary ----------
-t('ทุกตารางมี id หรือ key เป็นคอลัมน์แรก และไม่มีคอลัมน์ซ้ำ', () => {
+t('ทุกตารางมี id หรือ key เป็นคอลัมน์แรก (ยกเว้นมุมมอง) และไม่มีคอลัมน์ซ้ำ', () => {
   for (const [k, d] of Object.entries(R.CORE_TABLES)) {
-    assert.ok(d.columns[0] === 'id' || d.columns[0] === 'key', k);
+    assert.ok(d.derived || d.columns[0] === 'id' || d.columns[0] === 'key', k);
     assert.strictEqual(new Set(d.columns).size, d.columns.length, k);
     if (d.softDelete) assert.ok(d.columns.includes('deleted_at'), k + ' deleted_at');
     assert.ok(d.columns.every(c => /^[a-z][a-z0-9_]*$/.test(c)), k + ' snake_case');
@@ -227,7 +227,7 @@ t('PUB: ไม่ตั้ง PUB = ข้ามขั้นห้อง/ที�
   assert.ok(r2.tables.rooms.unchanged === 2);
 });
 t('reconcile+PUB: ผ่าน (WATCH ที่นั่งที่เข้าไม่ได้), จับห้องไม่ตรง, เทียบวัน-เวลาที่นั่งกับตารางทางการ', () => {
-  const { c } = withPub(); const d = toDisp(mkSrc());
+  const { c } = withPub(); delete c.v_exam_seat_public; /* fixture PUB นี้ไม่มีคอลัมน์ชื่อ/ป้ายรอบ จึงไม่ทดสอบการเทียบมุมมองตรงนี้ */ const d = toDisp(mkSrc());
   d.PUB_exam_seat_public = mkPub();
   let rep = R.reconcileCore(d, c); assert.strictEqual(rep.ok, true, JSON.stringify(rep.checks.filter(x => x.status === 'FAIL')));
   assert.strictEqual(status(rep, 'เข้า Core ครบ'), 'WATCH'); assert.strictEqual(status(rep, 'ห้องตรง PUB'), 'PASS'); assert.strictEqual(status(rep, 'เก็บใน Core ตรง PUB'), 'PASS');
@@ -242,5 +242,22 @@ t('reconcile+PUB: ผ่าน (WATCH ที่นั่งที่เข้า
   const c2 = JSON.parse(JSON.stringify(c)); c2.exam_seat_assignments[0].room_id = c2.rooms.find(r => r.room_code !== 'R101').id;
   assert.strictEqual(status(R.reconcileCore(d, c2), 'ห้องตรง PUB'), 'FAIL');
   const txt = JSON.stringify(R.reconcileCore(d, c)); ['6600000001', 'นักศึกษา หนึ่ง', 'NOPE00001'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
+});
+// ---------- Phase 3a: มุมมอง v_exam_seat_public ----------
+t('วันที่ภาษาไทยตรงรูปแบบ PUB', () => {
+  assert.strictEqual(R.thaiLongDate('2026-10-19'), 'วันจันทร์ที่ 19 ตุลาคม 2569'); assert.strictEqual(R.thaiLongDate('2026-10-27'), 'วันอังคารที่ 27 ตุลาคม 2569');
+  assert.strictEqual(R.thaiLongDate('2026-12-20'), 'วันอาทิตย์ที่ 20 ธันวาคม 2569'); assert.strictEqual(R.thaiLongDate('x'), '');
+});
+t('มุมมอง: 12 คอลัมน์ตาม PUB, เรียงตามวัน-เวลา, ป้ายรอบ/รหัสรอบแบบเดิม, เหมือน PUB เมื่อ PUB สร้างจาก Core', () => {
+  const { c, rep } = withPub(); assert.strictEqual(rep.seatView.rows, 3); assert.strictEqual(c.v_exam_seat_public.length, 3);
+  const v = c.v_exam_seat_public[0]; assert.deepStrictEqual(JSON.parse(JSON.stringify(Object.keys(v))), JSON.parse(JSON.stringify(R.CORE_TABLES.v_exam_seat_public.columns)));
+  assert.strictEqual(v.exam_round_id, '2/2569-MID'); assert.strictEqual(v.round_label, 'กลางภาค 2/2569'); assert.strictEqual(v.exam_date_th, 'วันอาทิตย์ที่ 20 ธันวาคม 2569');
+  const d = toDisp(mkSrc()); d.PUB_exam_seat_public = JSON.parse(JSON.stringify(c.v_exam_seat_public));
+  const core = Object.assign({}, c);
+  let rp = R.reconcileCore(d, core); assert.strictEqual(status(rp, 'เหมือน PUB ทุกคอลัมน์'), 'PASS');
+  const d2 = JSON.parse(JSON.stringify(d)); d2.PUB_exam_seat_public[0].exam_date_th = 'วันจันทร์ที่ 21 ธันวาคม 2569'; d2.PUB_exam_seat_public[1].room_name = 'อื่น';
+  rp = R.reconcileCore(d2, core); assert.strictEqual(status(rp, 'เหมือน PUB ทุกคอลัมน์'), 'FAIL');
+  const txt = JSON.stringify(rp.checks.find(x => x.name.includes('เหมือน PUB ทุกคอลัมน์'))); ['6600000001', '6600000002'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
+  const d3 = JSON.parse(JSON.stringify(d)); d3.PUB_exam_seat_public.pop(); assert.strictEqual(status(R.reconcileCore(d3, core), 'เหมือน PUB ทุกคอลัมน์'), 'FAIL');
 });
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');

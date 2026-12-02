@@ -262,8 +262,59 @@ function buildSeats(pubRows, ctx) {
   return { rows: out, rejectedRows: rejN, rejected: Object.keys(rej).map(function (m) { return m + ' × ' + rej[m] + ' แถว'; }) };
 }
 
+var TH_WEEKDAYS_ = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
+var TH_MONTHS_ = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+/** '2026-10-19' -> 'วันจันทร์ที่ 19 ตุลาคม 2569' (รูปแบบเดียวกับ PUB) */
+function thaiLongDate(iso) {
+  var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!m) return '';
+  var y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  var wd = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();
+  return 'วัน' + TH_WEEKDAYS_[wd] + 'ที่ ' + d + ' ' + TH_MONTHS_[mo - 1] + ' ' + (y + 543);
+}
+
+/** รหัสรอบแบบเดิม: '2569-1-FINAL' -> '1/2569-FINAL' */
+function legacyRoundId(code) {
+  var m = String(code || '').match(/^(\d{4})-([1-3])-(MID|FINAL|OTHER)$/);
+  return m ? m[2] + '/' + m[1] + '-' + m[3] : '';
+}
+
+/** ป้ายรอบ: 'ปลายภาค 1/2569' / 'กลางภาค 2/2569' */
+function roundLabel(code) {
+  var m = String(code || '').match(/^(\d{4})-([1-3])-(MID|FINAL|OTHER)$/); if (!m) return '';
+  return (m[3] === 'FINAL' ? 'ปลายภาค' : m[3] === 'MID' ? 'กลางภาค' : 'อื่นๆ') + ' ' + m[2] + '/' + m[1];
+}
+
+/**
+ * มุมมอง v_exam_seat_public: หนึ่งแถวต่อที่นั่ง คอลัมน์ตรงกับ PUB_Search.exam_seat_public (12 คอลัมน์)
+ * เรียง วัน · เวลา · วิชา · ตอน · ห้อง · รหัส (แบบเดียวกับตัวออกข้อมูลเดิมของ changePeriod)
+ * core = { exam_seat_assignments, students, sections, courses, rounds, rooms }  (แถวที่ซิงก์แล้ว มี id)
+ */
+function buildSeatView(core) {
+  var stu = {}, sec = {}, course = {}, round = {}, room = {};
+  core.students.forEach(function (x) { if (!x.deleted_at) stu[x.id] = x; });
+  core.sections.forEach(function (x) { if (!x.deleted_at) sec[x.id] = x; });
+  core.courses.forEach(function (x) { course[x.id] = x; });
+  core.rounds.forEach(function (x) { round[x.id] = x; });
+  core.rooms.forEach(function (x) { room[x.id] = x; });
+  var rows = [];
+  core.exam_seat_assignments.forEach(function (x) {
+    var st = stu[x.student_id], sc = sec[x.section_id], rd = round[x.exam_round_id], rm = room[x.room_id];
+    if (!st || !sc || !rd || !rm) return;
+    rows.push({ student_id: st.student_code, student_name: st.full_name, course_code: (course[sc.course_id] || {}).course_code || '', sec: sc.sec,
+      exam_date: x.exam_date, exam_date_th: thaiLongDate(x.exam_date), start_time: x.start_time, end_time: x.end_time,
+      room_code: rm.room_code, room_name: rm.name, exam_round_id: legacyRoundId(rd.code), round_label: roundLabel(rd.code) });
+  });
+  rows.sort(function (a, b) {
+    var ka = [a.exam_date, a.start_time, a.course_code, a.sec, a.room_code, a.student_id], kb = [b.exam_date, b.start_time, b.course_code, b.sec, b.room_code, b.student_id];
+    for (var i = 0; i < ka.length; i++) { if (ka[i] < kb[i]) return -1; if (ka[i] > kb[i]) return 1; }
+    return 0;
+  });
+  return rows;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { PUB_REQUIRED_HEADERS: PUB_REQUIRED_HEADERS, buildRooms: buildRooms, buildSeats: buildSeats, normalizeDateText: normalizeDateText, SOURCE_REQUIRED_HEADERS: SOURCE_REQUIRED_HEADERS, buildTerms: buildTerms, buildCourses: buildCourses,
+  module.exports = { thaiLongDate: thaiLongDate, buildSeatView: buildSeatView, PUB_REQUIRED_HEADERS: PUB_REQUIRED_HEADERS, buildRooms: buildRooms, buildSeats: buildSeats, normalizeDateText: normalizeDateText, SOURCE_REQUIRED_HEADERS: SOURCE_REQUIRED_HEADERS, buildTerms: buildTerms, buildCourses: buildCourses,
     buildSections: buildSections, buildPersons: buildPersons, buildStudents: buildStudents, buildEnrollments: buildEnrollments,
     buildSectionInstructors: buildSectionInstructors, buildExamRounds: buildExamRounds, buildExamSchedules: buildExamSchedules };
 }

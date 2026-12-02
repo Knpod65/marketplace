@@ -41,6 +41,10 @@ var CORE_TABLES = {
   exam_seat_assignments: { file: 'private', softDelete: false, columns: [
     'id', 'exam_round_id', 'section_id', 'student_id', 'room_id', 'exam_date', 'start_time', 'end_time',
     'exam_schedule_id', 'seat_no', 'created_at', 'updated_at'] },
+  // มุมมองสำหรับหน้าค้นหา/รายงานผล: คอลัมน์เหมือน PUB_Search.exam_seat_public ทุกตัว (ซิงก์สร้างใหม่ทั้งชีตทุกครั้ง ไม่ใช่ตารางต้นทาง)
+  v_exam_seat_public: { file: 'private', softDelete: false, derived: true, columns: [
+    'student_id', 'student_name', 'course_code', 'sec', 'exam_date', 'exam_date_th', 'start_time', 'end_time',
+    'room_code', 'room_name', 'exam_round_id', 'round_label'] },
   app_roles: { file: 'private', softDelete: false, columns: [
     'id', 'person_id', 'app', 'role', 'is_active', 'valid_from', 'valid_to', 'created_at', 'updated_at'] },
   audit_logs: { file: 'private', softDelete: false, columns: [
