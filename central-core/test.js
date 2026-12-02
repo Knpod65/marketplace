@@ -3,7 +3,7 @@ process.env.TZ = 'Asia/Bangkok';
 const vm = require('vm'), fs = require('fs'), path = require('path'), assert = require('assert');
 const ctx = { console, JSON, Date, Math };
 vm.createContext(ctx);
-['Schema.gs', 'Transform.gs', 'Build.gs', 'Reconcile.gs', 'Etl.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
+['Schema.gs', 'Transform.gs', 'Build.gs', 'Reconcile.gs', 'Etl.gs', 'Publish.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx, { filename: f }));
 const R = vm.runInContext('({buildStudents,thaiLongDate,buildRooms,reconcileCore,coerceTermText,canonicalLegacyKey,parseDisplayDate,newUlid,normalizeSectionPart,parseTermId,parseRoundId,coreSectionKey,legacySectionKey,parseLegacySectionKey,neutralizeFormula,cellToText,textToCell,missingHeaders,planUpsert,syncCore,CORE_TABLES,CORE_NATURAL_KEYS})', ctx);
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('ok -', name); };
 const fmt = (d, p) => { const z = x => String(x).padStart(2, '0'); return p === 'HH:mm' ? z(d.getHours()) + ':' + z(d.getMinutes()) : d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()); };
@@ -287,5 +287,39 @@ t('มุมมอง vs PUB: ชื่อที่ทะเบียนแก�
   rp = mk(p => { const r = p.find(x => x.student_id === '6600000002'); r.student_name = r.student_name.replace(' ', '  '); }); assert.strictEqual(find(rp).status, 'WATCH');
   rp = mk(p => { p[0].room_name = 'อื่น'; }); assert.strictEqual(find(rp).status, 'FAIL');
   const txt = JSON.stringify(find(mk(p => { p[0].student_name = 'ชื่อที่ไม่มีที่มา'; }))); ['6600000001', '6600000002', 'ชื่อที่ไม่มีที่มา', 'สกุลเดิม'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
+});
+
+// ---------- Phase 3b-1: ตัวเผยแพร่ ----------
+const PP = vm.runInContext('planPublish', ctx), PUBCOLS = vm.runInContext('PUB_COLUMNS', ctx);
+const mkView = () => { const { c } = withPub(); return JSON.parse(JSON.stringify(c.v_exam_seat_public)); };
+t('เผยแพร่: คอลัมน์ตรงกับมุมมองและ 12 คอลัมน์แบบ PUB', () => {
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(PUBCOLS)), JSON.parse(JSON.stringify(R.CORE_TABLES.v_exam_seat_public.columns)));
+  const v = mkView(), label = v[0].round_label, p = PP(v, [], { roundLabel: label });
+  assert.ok(p.ok, JSON.stringify(p.errors)); assert.strictEqual(p.rows.length, v.length); assert.strictEqual(p.rows[0].length, 12);
+  assert.strictEqual(p.stats.added, v.length);
+});
+t('เผยแพร่: รันซ้ำกับผลเดิม = ไม่มีอะไรเปลี่ยน', () => {
+  const v = mkView(), label = v[0].round_label, p1 = PP(v, [], { roundLabel: label });
+  const existing = p1.rows.map(r => Object.fromEntries(PUBCOLS.map((c, i) => [c, r[i]])));
+  const p2 = PP(v, existing, { roundLabel: label });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p2.stats)), { total: v.length, added: 0, changed: 0, unchanged: v.length, removed: 0 }); assert.strictEqual(p2.warnings.length, 0);
+});
+t('เผยแพร่: ไม่ระบุรอบ/รอบที่ไม่มี/แถวซ้ำ/แถวขาดข้อมูล = ไม่ผ่าน', () => {
+  const v = mkView(), label = v[0].round_label;
+  assert.ok(!PP(v, [], {}).ok); assert.ok(!PP(v, [], { roundLabel: 'ไม่มีรอบนี้' }).ok);
+  assert.ok(!PP(v.concat([v[0]]), [], { roundLabel: label }).ok);
+  const bad = JSON.parse(JSON.stringify(v)); bad[0].room_name = ''; assert.ok(!PP(bad, [], { roundLabel: label }).ok);
+});
+t('เผยแพร่: guard ต้นทางหายเกิน 50% (เมื่อ PUB เดิม >= 20 แถว) และเตือนแถวเปลี่ยน/หาย', () => {
+  const big = []; for (let i = 0; i < 30; i++) big.push({ student_id: 'S' + i, student_name: 'ก', course_code: '900101', sec: '001', exam_date: '2026-12-20', exam_date_th: 'x', start_time: '09:00', end_time: '12:00', room_code: 'R', room_name: 'ห้อง', exam_round_id: 'x', round_label: 'รอบ ก' });
+  assert.ok(!PP(big.slice(0, 10), big, { roundLabel: 'รอบ ก' }).ok);
+  const mod = JSON.parse(JSON.stringify(big.slice(0, 25))); mod[0].student_name = 'ข';
+  const p = PP(mod, big, { roundLabel: 'รอบ ก' });
+  assert.ok(p.ok); assert.strictEqual(p.stats.changed, 1); assert.strictEqual(p.stats.removed, 5); assert.strictEqual(p.warnings.length, 2);
+});
+t('เผยแพร่: ข้อความ errors/warnings ไม่มีรหัสนักศึกษาหรือชื่อ', () => {
+  const v = mkView(), label = v[0].round_label, bad = JSON.parse(JSON.stringify(v)); bad[0].room_name = '';
+  const txt = JSON.stringify(PP(bad, [], { roundLabel: label }).errors.concat(PP(v, [], { roundLabel: label }).warnings));
+  v.forEach(r => { assert.ok(!txt.includes(r.student_id)); assert.ok(!txt.includes(r.student_name)); });
 });
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');

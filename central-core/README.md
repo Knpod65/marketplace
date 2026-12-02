@@ -61,3 +61,12 @@
 5. `clasp push`
 6. `clasp open` แล้วตั้ง Script Properties (`SRC_EXAM_ID`, `CORE_PUBLIC_ID`, `CORE_PRIVATE_ID`) และรัน `setupCoreSheets` → `dryRunShadowSync`
 อย่า commit ไฟล์ `.clasp.json` และ `~/.clasprc.json` (มี ID โปรเจกต์/โทเคน)
+
+## Phase 3b-1: ตัวเผยแพร่ (dry-run เท่านั้น)
+
+`Publish.gs` เตรียมแถวสำหรับ `PUB_Search.exam_seat_public` จาก `v_exam_seat_public` (ตรวจแถวซ้ำ/ขาดข้อมูล, guard แถวหายเกิน 50%, รายงานแถวเพิ่ม/เปลี่ยน/หาย โดยไม่มีข้อมูลส่วนบุคคลใน log)
+
+- `dryRunPublishPub()` เขียนลง **สำเนา** ของ PUB เท่านั้น ไม่แตะไฟล์ PUB จริง
+- Script Properties ที่ต้องตั้ง: `PUB_COPY_ID` (สำเนา ต้องไม่ใช่ `SRC_PUB_ID`), `PUB_ROUND_LABEL` (เช่น `กลางภาค 2/2569`)
+- การเขียน PUB จริง (3b-5) ยังไม่มี ต้องอนุมัติแยก ดู `docs/central-data-phase3b-plan.md`
+- หลังแก้ ต้องรัน `node central-core/build-bundle.js` แล้ว `clasp push` ตามเดิม
