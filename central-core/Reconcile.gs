@@ -246,19 +246,35 @@ function reconcileCore(srcDisp, core) {
     srcDisp.PUB_exam_seat_public.forEach(function (r) { pubV[vkey(r)] = r; });
     core.v_exam_seat_public.forEach(function (r) { coreV[vkey(r)] = r; });
     var vd = diff(Object.keys(pubV), Object.keys(coreV));
-    var colBad = {}, colSample = {};
+    // ชื่อทุกแบบของนักศึกษาแต่ละคนในต้นทาง (ทุกภาค) ไว้จำแนกว่าชื่อที่ต่างจาก PUB เกิดจาก "ทะเบียนแก้ชื่อทีหลัง" หรือไม่
+    var squash = function (t) { return normalizeText(t).replace(/\s+/g, ' '); }, nospace = function (t) { return normalizeText(t).replace(/\s+/g, ''); };
+    var nameVariants = {};
+    (srcDisp.Students_Import || []).forEach(function (r) {
+      var id = normalizeText(r.Student_ID); if (!id) return;
+      (nameVariants[id] = nameVariants[id] || {})[nospace(normalizeText(r.Name) + ' ' + normalizeText(r.SName))] = true;
+    });
+    var colBad = {}, colSample = {}, nameKinds = { whitespaceOnly: 0, matchesOtherTermName: 0, unexplained: 0 }, nameStudents = {};
     Object.keys(pubV).forEach(function (k) {
       var a = pubV[k], b = coreV[k]; if (!b) return;
       COLS.forEach(function (c) {
-        if (norm(c, a[c]) !== norm(c, b[c])) {
-          colBad[c] = (colBad[c] || 0) + 1;
-          if (!colSample[c] && c !== 'student_name') colSample[c] = c + ' ' + a.exam_round_id + ' ' + a.course_code + ' ตอน ' + a.sec + ': PUB="' + normalizeText(a[c]) + '" core="' + normalizeText(b[c]) + '"';
+        if (norm(c, a[c]) === norm(c, b[c])) return;
+        if (c === 'student_name') {
+          var id = normalizeText(a.student_id), pn = nospace(a[c]);
+          if (pn === nospace(b[c])) nameKinds.whitespaceOnly++;
+          else if (nameVariants[id] && nameVariants[id][pn]) { nameKinds.matchesOtherTermName++; nameStudents[id] = true; }
+          else nameKinds.unexplained++;
+          return;
         }
+        colBad[c] = (colBad[c] || 0) + 1;
+        if (!colSample[c]) colSample[c] = c + ' ' + a.exam_round_id + ' ' + a.course_code + ' ตอน ' + a.sec + ': PUB="' + normalizeText(a[c]) + '" core="' + normalizeText(b[c]) + '"';
       });
     });
-    var pd = Object.keys(colBad).length || vd.onlyA.length || vd.onlyB.length;
-    add('v_exam_seat_public เหมือน PUB ทุกคอลัมน์ (เกณฑ์ก่อนสลับหน้าค้นหาให้อ่านจาก Core)', pd ? 'FAIL' : 'PASS',
-      { pubRows: Object.keys(pubV).length, viewRows: Object.keys(coreV).length, onlyInPub: vd.onlyA.length, onlyInView: vd.onlyB.length, columnMismatches: colBad },
+    var hardBad = Object.keys(colBad).length || vd.onlyA.length || vd.onlyB.length || nameKinds.unexplained;
+    var softBad = nameKinds.whitespaceOnly || nameKinds.matchesOtherTermName;
+    add('v_exam_seat_public เหมือน PUB ทุกคอลัมน์ (เกณฑ์ก่อนสลับหน้าค้นหาให้อ่านจาก Core)', hardBad ? 'FAIL' : (softBad ? 'WATCH' : 'PASS'),
+      { pubRows: Object.keys(pubV).length, viewRows: Object.keys(coreV).length, onlyInPub: vd.onlyA.length, onlyInView: vd.onlyB.length, columnMismatches: colBad,
+        studentName: { seatsWhitespaceOnly: nameKinds.whitespaceOnly, seatsMatchOlderTermName: nameKinds.matchesOtherTermName, studentsWithChangedName: Object.keys(nameStudents).length, seatsUnexplained: nameKinds.unexplained },
+        note: 'matchesOlderTermName = PUB ใช้ชื่อเดิมของภาคก่อน ส่วน Core ใช้ชื่อล่าสุดจากทะเบียน (ไม่ใช่บั๊ก) · unexplained ต้องตรวจ' },
       Object.keys(colSample).map(function (c) { return colSample[c]; }));
   }
 

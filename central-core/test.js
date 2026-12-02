@@ -276,4 +276,16 @@ t('มุมมอง: student_name = given_name + เว้นวรรค + su
   const { c } = withPub(); const names = c.v_exam_seat_public.map(r => r.student_name);
   assert.ok(names.includes('นักศึกษา หนึ่ง หนึ่ง')); assert.ok(names.every(n => n === n.trim()));
 });
+t('มุมมอง vs PUB: ชื่อที่ทะเบียนแก้ภายหลัง = WATCH ไม่ใช่ FAIL, ชื่อต่างโดยไม่มีที่มา = FAIL, เว้นวรรคต่าง = WATCH', () => {
+  const { c } = withPub(); const base = toDisp(mkSrc());
+  const mk = (mut) => { const d = JSON.parse(JSON.stringify(base)); d.Students_Import.push({ Session_ID: '1/2569', Student_ID: '6600000001', Name: 'ชื่อเดิม', SName: 'สกุลเดิม', Course_Code: '900101', Sec: '001', Lab: '000', Type_Regist: 'R', Major: 'x' });
+    d.PUB_exam_seat_public = JSON.parse(JSON.stringify(c.v_exam_seat_public)); mut(d.PUB_exam_seat_public); return R.reconcileCore(d, c); };
+  const find = (rp) => rp.checks.find(x => x.name.includes('เหมือน PUB ทุกคอลัมน์'));
+  let rp = mk(p => { p.find(r => r.student_id === '6600000001').student_name = 'ชื่อเดิม สกุลเดิม'; }); assert.strictEqual(find(rp).status, 'WATCH');
+  assert.ok(find(rp).detail.studentName.seatsMatchOlderTermName >= 1 && find(rp).detail.studentName.seatsUnexplained === 0);
+  rp = mk(p => { p[0].student_name = 'ชื่อที่ไม่มีที่มา'; }); assert.strictEqual(find(rp).status, 'FAIL');
+  rp = mk(p => { const r = p.find(x => x.student_id === '6600000002'); r.student_name = r.student_name.replace(' ', '  '); }); assert.strictEqual(find(rp).status, 'WATCH');
+  rp = mk(p => { p[0].room_name = 'อื่น'; }); assert.strictEqual(find(rp).status, 'FAIL');
+  const txt = JSON.stringify(find(mk(p => { p[0].student_name = 'ชื่อที่ไม่มีที่มา'; }))); ['6600000001', '6600000002', 'ชื่อที่ไม่มีที่มา', 'สกุลเดิม'].forEach(x => assert.ok(!txt.includes(x), 'รั่ว: ' + x));
+});
 console.log('\nผ่านทั้งหมด ' + n + ' เคส');
