@@ -180,10 +180,6 @@ class People:
 
     def t(self, tok):
         n = TITLE.sub('', tok).strip()
-        if key(n) == key('กมลพร'):  # two different teachers share this first name; the title tells them apart
-            n = 'กมลพร (หิรัญรัศ)' if re.match(r'^(?:ผศ|รศ|ศ)\.', tok) else 'กมลพร (กัญชนะ)'
-            self.teach.setdefault(n, n)
-            return n
         self.teach.setdefault(key(n), n)
         return self.teach[key(n)]
 
@@ -191,15 +187,24 @@ class People:
 def count_round(rid, rows, P):
     """-> {(kind, name): [21]} ; slot column = weekday*3 + period-1"""
     C = collections.defaultdict(lambda: [0] * 21)
-    first, onduty = {}, set()
+    first, onduty, seen140 = {}, set(), set()
     for r in rows:
         col = r['wd'] * 3 + r['p'] - 1
         if not (rid == 'fin169' and r['course'].startswith('001')):  # English group: proctors live in the English sheet
             T, S = parse_pro(r['pro'])
             for t in T:
-                C[('teacher', P.t(t))][col] += 1
+                n = P.t(t)
+                if r['course'].startswith('140104'):  # many online sections in one slot: 1 per person per slot
+                    if (n, r['date'], r['p']) in seen140:
+                        continue
+                    seen140.add((n, r['date'], r['p']))
+                C[('teacher', n)][col] += 1
             for s in S:
                 n = P.s(s)
+                if r['course'].startswith('140104'):
+                    if (n, r['date'], r['p']) in seen140:
+                        continue
+                    seen140.add((n, r['date'], r['p']))
                 C[('staff', n)][col] += 1
                 onduty.add((n, r['date'], r['p']))
         for d in parse_dist(r['dist']):
@@ -235,6 +240,8 @@ BOX = Border(left=thin, right=thin, top=thin, bottom=thin)
 HEAD = PatternFill('solid', fgColor='1F4E78')
 DAYFILL = [PatternFill('solid', fgColor=c) for c in ('D9E2F3', 'FFFFFF')]
 KIND = {'teacher': 'อาจารย์', 'staff': 'พนักงาน'}
+RESIGNED = {'ชนิกานต์': 'ลาออกแล้ว', 'เกตุดาว': 'ลาออกแล้ว', 'โศศิษฐา': 'กำลังลาออก'}  # shown as a red bar
+RED = PatternFill('solid', fgColor='FFC7CE')
 
 
 def write_sheet(wb, title, note, rows, value, first=False):
@@ -243,6 +250,8 @@ def write_sheet(wb, title, note, rows, value, first=False):
     ws.title = title
     ws['A1'] = note
     ws['A1'].font = Font(bold=True, size=12)
+    ws['A2'] = 'แถบสีแดง = ลาออกแล้ว/กำลังลาออก'
+    ws['A2'].font = Font(color='C00000')
     for i, h in enumerate(['ประเภท', 'ชื่อ'] + [''] * 21 + ['รวม']):
         ws.cell(row=3, column=i + 1, value=h)
     for d in range(7):
@@ -271,6 +280,10 @@ def write_sheet(wb, title, note, rows, value, first=False):
                     if c < 24:
                         x.fill = DAYFILL[((c - 3) // 3) % 2]
             ws.cell(row=r, column=24).font = Font(bold=True)
+            if kind == 'staff' and name in RESIGNED:
+                for c in range(1, 25):
+                    ws.cell(row=r, column=c).fill = RED
+                ws.cell(row=r, column=25, value=RESIGNED[name]).font = Font(color='C00000', bold=True)
             r += 1
         ws.cell(row=r, column=2, value=f'รวม{KIND[kind]}')
         for c in range(3, 25):
@@ -286,6 +299,7 @@ def write_sheet(wb, title, note, rows, value, first=False):
     for c in range(3, 25):
         ws.column_dimensions[get_column_letter(c)].width = 5
     ws.column_dimensions['X'].width = 7
+    ws.column_dimensions['Y'].width = 14
     ws.freeze_panes = 'C5'
     return ws
 
@@ -348,7 +362,9 @@ def main():
         '2. ช่อง "กรรมการจ่ายข้อสอบ" (จ่าย - เปิด/ปิดห้อง): นับ 1 งานต่อคนต่อวัน ที่ช่วงเวลาแรกที่คนนั้นปรากฏในวันนั้น (ถ้าขาดช่วงตรงกลางก็นับแค่ช่วงแรก) และไม่นับซ้ำถ้าคนนั้นคุมสอบอยู่ในช่วงเดียวกันอยู่แล้ว',
         '3. ช่วงเวลา: P1 = เริ่มก่อน 12:00 (08:00-11:00, 08:30-11:30), P2 = 12:00-15:00 (รวม 13:00-16:00), P3 = 15:30-18:30',
         '4. ไฟล์ปลายภาค 1/69 มีส่วนกลุ่มวิชาภาษาอังกฤษด้วย ชีต "ปลาย 1-69" นับเฉพาะช่องจ่าย/เปิดห้องของส่วนนั้น ส่วนรายชื่อกรรมการคุมสอบนับในชีต "อังกฤษ ปลาย 1-69" (จากไฟล์ภาษาอังกฤษ) เพื่อไม่ให้นับซ้ำ',
-        '5. ชื่อในร่างเป็นชื่อต้น: พีชชา = พิชชา, พิชชารีย์ เป็นอีกคน, พรชนก อาจารย์กับพรชนก พนักงาน เป็นคนละคน, กมลพร แยกตามคำนำหน้า (ผศ./รศ. = หิรัญรัศ, อ./อ.ดร. = กัญชนะ)',
+        '5. ชื่อในร่างเป็นชื่อต้น: พีชชา = พิชชา, พิชชารีย์ เป็นอีกคน, พรชนก อาจารย์กับพรชนก พนักงาน เป็นคนละคน, กมลพร ทุกคำนำหน้านับเป็นคนเดียวกัน',
+        '5.1 วิชา 140104 (ออนไลน์) หลายตอนในช่วงเดียวกัน นับ 1 ต่อคนต่อช่วง',
+        '5.2 แถบสีแดง: ชนิกานต์ และเกตุดาว ลาออกแล้ว, โศศิษฐา กำลังลาออก (ยังนับเวรตามร่าง) ภัทรลภา ใส่รอไว้ตามร่าง',
         '6. ชีต "ปลาย 2-68" ใช้ไฟล์ที่ได้รับ ซึ่งหัวเอกสารเขียนว่า ร่างตารางสอบกลางภาค 2/2568',
         '',
         'การตรวจสอบ',
