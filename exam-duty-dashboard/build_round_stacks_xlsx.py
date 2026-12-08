@@ -69,9 +69,29 @@ def period(t):
 
 
 # ------------------------------------------------------------------ reading the PDFs
-def tables(path):
+def tables(path, dist=None):
+    """dist = index of the distributor column: pdfplumber loses the cell of 2nd, 3rd... merged groups
+    of that column (text exists but the cell is missing), so recover it from the words by position."""
     with pdfplumber.open(path) as pdf:
-        return [[t.extract() for t in sorted(pg.find_tables(), key=lambda t: t.bbox[1])] for pg in pdf.pages]
+        res = []
+        for pg in pdf.pages:
+            words = pg.extract_words() if dist is not None else []
+            tbs = []
+            for t in sorted(pg.find_tables(), key=lambda t: t.bbox[1]):
+                ex = t.extract()
+                if dist is not None:
+                    xs = [r.cells[dist][0] for r in t.rows if len(r.cells) > dist and r.cells[dist]]
+                    x0 = min(xs) if xs else None
+                    for r, row in zip(t.rows, ex):
+                        if x0 is None or len(row) <= dist or (row[dist] or '').strip():
+                            continue
+                        ws = sorted((w for w in words if r.bbox[1] - 1 <= w['top'] < r.bbox[3] - 1 and w['x0'] >= x0 - 3),
+                                    key=lambda w: w['x0'])
+                        if ws:
+                            row[dist] = ' '.join(w['text'] for w in ws)
+                tbs.append(ex)
+            res.append(tbs)
+        return res
 
 
 def rec(rnd, date, time, course, pro, dist):
@@ -325,8 +345,8 @@ def main():
     p268, pmid, pfin, peng, out = sys.argv[1:6]
     data_json = sys.argv[6] if len(sys.argv) > 6 else None
     eng, table = read_english(tables(peng))
-    R = {'r268': read_r268('r268', tables(p268)), 'mid169': read_simple('mid169', tables(pmid), (11, 12)),
-         'fin169': read_simple('fin169', tables(pfin), (5, 6)),
+    R = {'r268': read_r268('r268', tables(p268)), 'mid169': read_simple('mid169', tables(pmid, 12), (11, 12)),
+         'fin169': read_simple('fin169', tables(pfin, 6), (5, 6)),
          'engmid': [e for e in eng if e['rnd'] == 'engmid'], 'engfin': [e for e in eng if e['rnd'] == 'engfin']}
     P = People()
     for k in table:
