@@ -189,6 +189,8 @@ def parse_dist(s):
     s = fixmarks(clean(s))
     if not s or s == '-':
         return [], []
+    if '-' not in s:   # single name without a dash (English-course block of the final draft): the room opener
+        return [], split_names(s)
     parts = s.split('-')
     return split_names(parts[0]), [x for p in parts[1:] for x in split_names(p)]  # (distributor, room opener)
 
