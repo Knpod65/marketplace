@@ -242,6 +242,9 @@ DAYFILL = [PatternFill('solid', fgColor=c) for c in ('D9E2F3', 'FFFFFF')]
 KIND = {'teacher': 'อาจารย์', 'staff': 'พนักงาน'}
 RESIGNED = {'ชนิกานต์': 'ลาออกแล้ว', 'เกตุดาว': 'ลาออกแล้ว', 'โศศิษฐา': 'กำลังลาออก'}  # shown as a red bar
 RED = PatternFill('solid', fgColor='FFC7CE')
+GREEN = PatternFill('solid', fgColor='C6EFCE')
+HEADS = {'กนกวรรณ': 'หัวหน้า (ไม่จัดเวร)'}              # now a supervisor: green bar, not assigned
+EXTRA_STAFF = ['ไกรพล', 'รภัทรา', 'นภาภรณ์']            # new staff, not in any draft yet (zero rows)
 
 
 def write_sheet(wb, title, note, rows, value, first=False):
@@ -250,7 +253,7 @@ def write_sheet(wb, title, note, rows, value, first=False):
     ws.title = title
     ws['A1'] = note
     ws['A1'].font = Font(bold=True, size=12)
-    ws['A2'] = 'แถบสีแดง = ลาออกแล้ว/กำลังลาออก'
+    ws['A2'] = 'แถบสีแดง = ลาออกแล้ว/กำลังลาออก | แถบสีเขียว = หัวหน้า (ไม่จัดเวร)'
     ws['A2'].font = Font(color='C00000')
     for i, h in enumerate(['ประเภท', 'ชื่อ'] + [''] * 21 + ['รวม']):
         ws.cell(row=3, column=i + 1, value=h)
@@ -280,6 +283,12 @@ def write_sheet(wb, title, note, rows, value, first=False):
                     if c < 24:
                         x.fill = DAYFILL[((c - 3) // 3) % 2]
             ws.cell(row=r, column=24).font = Font(bold=True)
+            if kind == 'staff' and name in HEADS:
+                for c in range(1, 25):
+                    ws.cell(row=r, column=c).fill = GREEN
+                ws.cell(row=r, column=25, value=HEADS[name]).font = Font(color='375623', bold=True)
+            if kind == 'staff' and name in EXTRA_STAFF:
+                ws.cell(row=r, column=25, value='ใหม่ (ยังไม่มีเวร)').font = Font(color='7F6000', bold=True)
             if kind == 'staff' and name in RESIGNED:
                 for c in range(1, 25):
                     ws.cell(row=r, column=c).fill = RED
@@ -299,7 +308,7 @@ def write_sheet(wb, title, note, rows, value, first=False):
     for c in range(3, 25):
         ws.column_dimensions[get_column_letter(c)].width = 5
     ws.column_dimensions['X'].width = 7
-    ws.column_dimensions['Y'].width = 14
+    ws.column_dimensions['Y'].width = 20
     ws.freeze_panes = 'C5'
     return ws
 
@@ -336,6 +345,7 @@ def main():
         return n if '(' in n else spell(n)
     people = sorted({(kind, disp(kind, n)) for res in RES.values() for (kind, n) in res},
                     key=lambda x: (x[0] != 'teacher', x[1]))
+    people = sorted(set(people) | {('staff', n) for n in EXTRA_STAFF}, key=lambda x: (x[0] != 'teacher', x[1]))
     vals = {}
     for rid, res in RES.items():
         vals[rid] = {}
@@ -364,6 +374,7 @@ def main():
         '4. ไฟล์ปลายภาค 1/69 มีส่วนกลุ่มวิชาภาษาอังกฤษด้วย ชีต "ปลาย 1-69" นับเฉพาะช่องจ่าย/เปิดห้องของส่วนนั้น ส่วนรายชื่อกรรมการคุมสอบนับในชีต "อังกฤษ ปลาย 1-69" (จากไฟล์ภาษาอังกฤษ) เพื่อไม่ให้นับซ้ำ',
         '5. ชื่อในร่างเป็นชื่อต้น: พีชชา = พิชชา, พิชชารีย์ เป็นอีกคน, พรชนก อาจารย์กับพรชนก พนักงาน เป็นคนละคน, กมลพร ทุกคำนำหน้านับเป็นคนเดียวกัน',
         '5.1 วิชา 140104 (ออนไลน์) หลายตอนในช่วงเดียวกัน นับ 1 ต่อคนต่อช่วง',
+        '5.3 กนกวรรณ เป็นหัวหน้าแล้ว (แถบสีเขียว ไม่จัดเวรต่อ) ไกรพล รภัทรา นภาภรณ์ เป็นพนักงานใหม่ ยังไม่มีเวรในร่าง จึงเป็น 0 ทุกช่อง',
         '5.2 แถบสีแดง: ชนิกานต์ และเกตุดาว ลาออกแล้ว, โศศิษฐา กำลังลาออก (ยังนับเวรตามร่าง) ภัทรลภา ใส่รอไว้ตามร่าง',
         '6. ชีต "ปลาย 2-68" ใช้ไฟล์ที่ได้รับ ซึ่งหัวเอกสารเขียนว่า ร่างตารางสอบกลางภาค 2/2568',
         '',
