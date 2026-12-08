@@ -9,7 +9,8 @@ data.json (optional, the dashboard data) is only used to get cleanly spelled fir
 Counting rules (as given by the schedule owner):
   * proctors column  "<teachers> - <staff>": every name counts 1 per row, in the weekday x period of the row.
     No "-": a name with a title (อ./ผศ./รศ./ศ./ดร.) is a teacher, otherwise staff.
-  * distributor / room-opener column: one job per person per day, counted in the FIRST slot of that day
+  * distributor (left of '-'): 1 job per person per time slot; room opener (right of '-'): 1 job per person per day, at the FIRST slot of that day
+    (in either case not counted again if the person proctors in that same slot)
     where the person appears (a gap in the middle does not add a second job); not counted again when the
     person is already proctoring in that very slot.
 """
@@ -166,7 +167,10 @@ def parse_pro(s):
 
 def parse_dist(s):
     s = fixmarks(clean(s))
-    return [] if not s or s == '-' else [x for part in s.split('-') for x in split_names(part)]
+    if not s or s == '-':
+        return [], []
+    parts = s.split('-')
+    return split_names(parts[0]), [x for p in parts[1:] for x in split_names(p)]  # (distributor, room opener)
 
 
 class People:
@@ -187,7 +191,7 @@ class People:
 def count_round(rid, rows, P):
     """-> {(kind, name): [21]} ; slot column = weekday*3 + period-1"""
     C = collections.defaultdict(lambda: [0] * 21)
-    first, onduty, seen140 = {}, set(), set()
+    first, onduty, seen140, distslot = {}, set(), set(), set()
     for r in rows:
         col = r['wd'] * 3 + r['p'] - 1
         if not (rid == 'fin169' and r['course'].startswith('001')):  # English group: proctors live in the English sheet
@@ -207,12 +211,18 @@ def count_round(rid, rows, P):
                     seen140.add((n, r['date'], r['p']))
                 C[('staff', n)][col] += 1
                 onduty.add((n, r['date'], r['p']))
-        for d in parse_dist(r['dist']):
+        D, O = parse_dist(r['dist'])
+        for d in D:   # distributor: counted per time slot
+            distslot.add((P.s(d), r['date'], r['p'], r['wd']))
+        for d in O:   # room opener: whole day = 1 job, at the first slot
             n = P.s(d); k = (n, r['date'])
             if k not in first or r['time'] < first[k][0]:
                 first[k] = (r['time'], r['wd'], r['p'])
-    for (n, date), (t, wd, p) in first.items():
+    for n, date, p, wd in distslot:
         if (n, date, p) not in onduty:
+            C[('staff', n)][wd * 3 + p - 1] += 1
+    for (n, date), (t, wd, p) in first.items():
+        if (n, date, p) not in onduty and (n, date, p, wd) not in distslot:
             C[('staff', n)][wd * 3 + p - 1] += 1
     return C
 
@@ -367,7 +377,7 @@ def main():
     notes = [
         'เกณฑ์การนับ',
         '1. ช่อง "กรรมการคุมสอบ": ก่อนขีด "-" คืออาจารย์ หลังขีดคือพนักงาน แต่ละชื่อนับ 1 ครั้งต่อแถว ในวัน x ช่วงของแถวนั้น (ไม่มีขีด: ชื่อที่มีคำนำหน้า อ./ผศ./รศ./ศ./ดร. คืออาจารย์ นอกนั้นคือพนักงาน)',
-        '2. ช่อง "กรรมการจ่ายข้อสอบ" (จ่าย - เปิด/ปิดห้อง): นับ 1 งานต่อคนต่อวัน ที่ช่วงเวลาแรกที่คนนั้นปรากฏในวันนั้น (ถ้าขาดช่วงตรงกลางก็นับแค่ช่วงแรก) และไม่นับซ้ำถ้าคนนั้นคุมสอบอยู่ในช่วงเดียวกันอยู่แล้ว',
+        '2. ช่อง "กรรมการจ่ายข้อสอบ" (จ่าย - เปิด/ปิดห้อง): ชื่อหน้า "-" = คนจ่ายข้อสอบ นับ 1 งานต่อคนต่อ "ช่วงเวลา"; ชื่อหลัง "-" = คนเปิด/ปิดห้อง นับ 1 งานต่อคนต่อ "วัน" ที่ช่วงเวลาแรกของวันนั้น (ถ้าขาดช่วงตรงกลางก็นับแค่ช่วงแรก); ทั้งสองกรณีไม่นับซ้ำถ้าคนนั้นคุมสอบอยู่ในช่วงเดียวกันอยู่แล้ว',
         '3. ช่วงเวลา: P1 = เริ่มก่อน 12:00 (08:00-11:00, 08:30-11:30), P2 = 12:00-15:00 (รวม 13:00-16:00), P3 = 15:30-18:30',
         '4. ไฟล์ปลายภาค 1/69 มีส่วนกลุ่มวิชาภาษาอังกฤษด้วย ชีต "ปลาย 1-69" นับเฉพาะช่องจ่าย/เปิดห้องของส่วนนั้น ส่วนรายชื่อกรรมการคุมสอบนับในชีต "อังกฤษ ปลาย 1-69" (จากไฟล์ภาษาอังกฤษ) เพื่อไม่ให้นับซ้ำ',
         '5. ชื่อในร่างเป็นชื่อต้น: พีชชา = พิชชา, พิชชารีย์ เป็นอีกคน, พรชนก อาจารย์กับพรชนก พนักงาน เป็นคนละคน, กมลพร ทุกคำนำหน้านับเป็นคนเดียวกัน',
