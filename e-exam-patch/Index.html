@@ -589,7 +589,7 @@
     window.history.replaceState({}, document.title, window.location.pathname);
   }
   
-var APP_CACHE = { sections: null, windowMin: null, windowMax: null, centralExamDates: [], lastFetch: 0 };
+var APP_CACHE = { sections: null, siblings: {}, windowMin: null, windowMax: null, centralExamDates: [], lastFetch: 0 };
 
 function invalidateCache() {
   APP_CACHE.lastFetch = 0;
@@ -3409,6 +3409,17 @@ var L = {
   summaryFilesSelfBring:{ th:'อาจารย์จะนำข้อสอบมาเอง', en:'Instructor will bring the exam themselves' },
   summaryFilesLater:   { th:'จะส่งไฟล์ข้อสอบภายหลัง', en:'Will send the exam file later' },
   viewSummaryLink:     { th:'ดูรายละเอียดแบบสรุป', en:'View summary details' },
+  sibTitle:           { th:'ตอนอื่นในวิชานี้ตอบไว้แล้ว ({n} ตอน)', en:'Other sections of this course have answered ({n})' },
+  sibHint:            { th:'ตอนของคุณยังไม่ได้ตอบ นี่คือสิ่งที่ตอนอื่นในวิชาเดียวกันเลือกไว้ ใช้เป็นข้อมูลอ้างอิง (ไม่มีผลกับคำตอบของคุณ)', en:'Your section has not been answered yet. This is what the other sections of the same course chose — for reference only; it does not change your answer.' },
+  sibBadge:           { th:'ตอนอื่นตอบแล้ว {n} ตอน', en:'{n} other section(s) answered' },
+  sibSections:        { th:'ตอน', en:'Sections' },
+  sibFiles:           { th:'รูปแบบการส่งไฟล์', en:'How the exam file is provided' },
+  sibOther:           { th:'รายละเอียดอื่น ๆ', en:'Other details' },
+  sibRegistrarSlot:   { th:'ตามตารางสอบของสำนักทะเบียน', en:'Per the registrar\'s exam timetable' },
+  sibCustomSlot:      { th:'เลือกเอง', en:'chosen by the instructor' },
+  sibFilesUploaded:   { th:'อัปโหลดไฟล์แล้ว {n} ไฟล์', en:'{n} file(s) uploaded' },
+  sibNoFiles:         { th:'ยังไม่ได้ระบุ', en:'Not specified' },
+  sibNoOther:         { th:'—', en:'—' },
   studentListLink:    { th:'รายชื่อนักศึกษา', en:'Student list' },
   studentListTitle:   { th:'รายชื่อนักศึกษา', en:'Student list' },
   studentListLoading: { th:'กำลังโหลดรายชื่อ...', en:'Loading the list...' },
@@ -4103,6 +4114,12 @@ function renderHomeSections_(sections) {
         actionCell.appendChild(btn);
       }
       
+      var sibN = siblingItems_(s).length;
+      if (sibN) {
+        var sibBtn = el('<button type="button" class="btn-ghost sibling-badge" style="display:inline-block;margin-top:5px;padding:2px 9px;border:1px solid var(--purple-150);border-radius:99px;background:var(--purple-50);color:var(--purple-900);font-size:.76rem;font-weight:600;cursor:pointer">' + esc(trf('sibBadge', { n: sibN })) + '</button>');
+        sibBtn.addEventListener('click', function(){ openSiblingAnswersModal(s); });
+        actionCell.appendChild(sibBtn);
+      }
       var slWrap = el('<div style="margin-top:5px"></div>');
       var slBtn = el('<button type="button" class="btn-ghost student-list-btn" style="font-size:.76rem;padding:0;border:0;background:none;color:#28406f;text-decoration:underline;cursor:pointer;text-align:left">' + tr('studentListLink') + '</button>');
       slBtn.addEventListener('click', function(){ openStudentListModal(s); });
@@ -4148,9 +4165,11 @@ function renderHome(forceRefresh) {
   Promise.all([
     api('getExamWindow'),
     api('listMySections'),
-    refreshActiveSessionContext()
+    refreshActiveSessionContext(),
+    api('listSiblingAnswers').catch(function () { return {}; })     // คำตอบของตอนอื่นในวิชาเดียวกัน (ไม่บังคับ)
   ]).then(function(res) {
     hideMinimalLoader();
+    APP_CACHE.siblings = res[3] || {};
     APP_CACHE.windowMin = res[0].min;
     APP_CACHE.windowMax = res[0].max;
     APP_CACHE.centralExamDates = res[0].centralExamDates || [];
@@ -4189,6 +4208,100 @@ function openViewSummaryModal(s){
   overlay.querySelector('#vs-close').addEventListener('click', function(){ overlay.remove(); w_state = prevWizard; });
   document.body.appendChild(overlay);
   makeDialogAccessible_(overlay, { label: tr('viewSummaryModalTitle') });
+}
+
+/* ---------------------------------------------------------------------------
+ * ตอนอื่นในวิชาเดียวกันตอบไว้ว่าอย่างไร
+ * แสดงเมื่อตอนของฉันยังไม่ได้ตอบ แต่มีตอนอื่นในวิชาเดียวกันส่งแล้ว (ข้อมูลมาจาก listSiblingAnswers)
+ * รวมตอนที่ตอบเหมือนกันทุกอย่างเป็นการ์ดเดียว: "ตอน 2, 4 · สอบในตาราง · ..."
+ * ไม่แสดงชื่อผู้ตอบ และไม่เปลี่ยนคำตอบของฉัน
+ * ------------------------------------------------------------------------- */
+var SIB_FMT_KEY_ = { central: 'fmtCentral', online: 'fmtOnline', no_exam: 'fmtNoExam', self_arranged: 'fmtUnscheduled', unscheduled: 'fmtUnscheduled' };
+
+function siblingItems_(sec) {
+  if (!sec || sec.completed) return [];
+  var m = APP_CACHE.siblings || {};
+  return m[sec.sectionKey] || [];
+}
+function siblingFormatLabel_(it) {
+  if (it.examMode === 'other') return it.examFormatOther || tr('optOtherLabel');
+  return SIB_FMT_KEY_[it.examMode] ? tr(SIB_FMT_KEY_[it.examMode]) : tr('fmtUnset');
+}
+function siblingDateTimeLabel_(it) {
+  if (it.examMode !== 'central') return '';
+  if (!it.date) return tr('sibRegistrarSlot');
+  var time = it.start ? ' ' + it.start + (it.end ? '–' + it.end : '') : '';
+  return fmtDateIntl_(it.date) + time + (it.scheduleSource === 'custom' ? ' (' + tr('sibCustomSlot') + ')' : '');
+}
+function siblingFilesLabel_(it) {
+  if (it.examMode === 'no_exam') return '';
+  if (it.fileMode === 'self') return tr('summaryFilesSelfBring');
+  if (it.fileMode === 'later') return tr('summaryFilesLater');
+  if (it.fileMode === 'shared') return trf('summaryFilesSharedTemplate', { sections: it.sharedSections || '-' });
+  if (it.fileCount > 0) return trf('sibFilesUploaded', { n: it.fileCount });
+  return tr('sibNoFiles');
+}
+function siblingMaterialsLabel_(m) {
+  if (!m) return '';
+  var per = tr('perPersonSuffix'), out = [];
+  if (m.scratchPaper) out.push(tr('matScratchLabel') + (m.scratchPaperQty ? ' × ' + m.scratchPaperQty + per : ''));
+  if (m.answerBooklet) out.push(tr('matAnswerBookletLabel') + (m.answerBookletQty ? ' × ' + m.answerBookletQty + per : ''));
+  if (m.bubbleSheet) out.push(tr('matBubbleSheetLabel'));
+  if (m.other) out.push((m.otherLabel || tr('optOtherLabel')) + (m.otherQty ? ' × ' + m.otherQty : ''));
+  return out.join(', ');
+}
+/** บรรทัด "รายละเอียดอื่น ๆ": หมายเหตุ, คำสั่งพิเศษ, อุปกรณ์เสริม */
+function siblingOtherLines_(it) {
+  var lines = [];
+  if (it.note) lines.push(it.note);
+  if (it.specialInstructions) lines.push(it.specialInstructions);
+  var mats = siblingMaterialsLabel_(it.materials);
+  if (mats) lines.push(tr('dtMaterials') + ': ' + mats);
+  else if (it.materials && it.materials.none && it.examMode !== 'no_exam') lines.push(tr('dtMaterials') + ': ' + tr('matNoneUsage'));
+  return lines;
+}
+/** รวมตอนที่คำตอบเหมือนกันทุกช่อง (คงลำดับตอนตามที่ backend เรียงมา) */
+function groupSiblingItems_(items) {
+  var groups = [], bySig = {};
+  (items || []).forEach(function (it) {
+    var sig = JSON.stringify([it.examMode, it.examFormatOther, it.date, it.start, it.end, it.scheduleSource, it.fileMode, it.sharedSections,
+      it.fileCount, it.note, it.specialInstructions, it.materials]);
+    if (bySig[sig] === undefined) { bySig[sig] = groups.length; groups.push({ labels: [], item: it }); }
+    groups[bySig[sig]].labels.push(it.label);
+  });
+  return groups;
+}
+function siblingCardsHtml_(items) {
+  var rowCss = 'display:grid;grid-template-columns:150px 1fr;gap:12px;padding:6px 0;border-top:1px solid var(--line)';
+  return groupSiblingItems_(items).map(function (g) {
+    var it = g.item, dt = siblingDateTimeLabel_(it), files = siblingFilesLabel_(it), other = siblingOtherLines_(it);
+    function row(label, valueHtml) { return '<div style="' + rowCss + '"><dt style="margin:0;color:var(--muted);font-size:.8rem">' + esc(label) + '</dt><dd style="margin:0;font-size:.86rem;font-weight:600">' + valueHtml + '</dd></div>'; }
+    return '<section style="margin:0 0 10px;padding:12px 14px;border:1px solid var(--purple-150);border-radius:12px;background:var(--paper)">' +
+      '<h4 style="margin:0 0 6px;font-size:.88rem;color:var(--purple-900)">' + esc(g.labels.join(', ')) + '</h4><dl style="margin:0">' +
+      row(tr('dtExamFormat'), esc(siblingFormatLabel_(it))) +
+      (dt ? row(tr('dtDateTime'), esc(dt)) : '') +
+      (files ? row(tr('sibFiles'), esc(files)) : '') +
+      row(tr('sibOther'), other.length ? other.map(esc).join('<br>') : esc(tr('sibNoOther'))) +
+      '</dl></section>';
+  }).join('');
+}
+/** แถบพับได้ในตัวช่วยกรอก (เปิดไว้ในขั้นแรก) */
+function siblingDetailsEl_(items, open) {
+  var d = el('<details class="sibling-answers" style="margin:0 0 16px;padding:12px 14px;border:1px solid var(--purple-150);border-radius:14px;background:var(--purple-50)"' + (open ? ' open' : '') + '>' +
+    '<summary style="cursor:pointer;font-weight:700;color:var(--purple-900)">' + esc(trf('sibTitle', { n: items.length })) + '</summary>' +
+    '<p style="margin:8px 0 10px;color:var(--muted);font-size:.82rem">' + esc(tr('sibHint')) + '</p>' + siblingCardsHtml_(items) + '</details>');
+  return d;
+}
+function openSiblingAnswersModal(sec) {
+  var items = siblingItems_(sec);
+  var overlay = el('<div class="overlay" style="position:fixed;inset:0;z-index:90;background:rgba(26,33,54,.42);display:grid;place-items:center;padding:16px"><div class="modal modal-wide" style="width:min(680px,100%);max-height:90vh;overflow:auto;border:1px solid #d9deea;border-radius:18px;background:#fff;padding:20px;box-shadow:0 30px 80px rgba(26,33,54,.25)">' +
+    '<h3 style="margin:0 0 4px;font-size:1.02rem">' + esc(trf('sibTitle', { n: items.length })) + '</h3>' +
+    '<p style="margin:0 0 6px;color:var(--muted);font-size:.85rem">' + esc(sec.courseCode) + ' · ' + esc(sec.courseTitle) + ' · ' + (state_lang === 'en' ? 'Sec ' : 'ตอน ') + esc(sec.sec) + '</p>' +
+    '<p style="margin:0 0 12px;color:var(--muted);font-size:.82rem">' + esc(tr('sibHint')) + '</p>' + siblingCardsHtml_(items) +
+    '<div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="btn-primary" id="sib-close" style="padding:10px 16px;border-radius:11px;width:auto">' + (state_lang === 'en' ? 'Close' : 'ปิด') + '</button></div></div></div>');
+  overlay.querySelector('#sib-close').addEventListener('click', function () { overlay.remove(); });
+  document.body.appendChild(overlay);
+  makeDialogAccessible_(overlay, { label: trf('sibTitle', { n: items.length }) });
 }
 
 /** รายชื่อนักศึกษาต่อตอน — ข้อมูลส่วนบุคคล: ดึงเมื่อเปิดดูเท่านั้น ไม่เก็บลง state/localStorage และไม่มีปุ่มคัดลอก/ส่งออก */
@@ -4529,6 +4642,8 @@ function renderWizardScreen2() {
   shell.appendChild(aside);
 
   var panel = el('<section class="wizard-panel content-card" style="min-height:420px;padding:22px;border:1px solid rgba(200,209,230,.9);border-radius:20px;background:rgba(255,255,255,.94);box-shadow:0 7px 22px rgba(62,43,64,.055)"></section>');
+  var sibItems = siblingItems_(s);
+  if (sibItems.length) panel.appendChild(siblingDetailsEl_(sibItems, w.step === 1));
   panel.appendChild(renderWizardStep2(w.step));
   shell.appendChild(panel);
   wrap.appendChild(shell);
