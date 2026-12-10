@@ -166,7 +166,7 @@ function sibSortKey_(r) {
  * ===================================================================== */
 
 function sibReadRows_() {
-  var sh = SpreadsheetApp.getActive().getSheetByName(SIB.SHEET);
+  var sh = eexamDb_().getSheetByName(SIB.SHEET);
   if (!sh || sh.getLastRow() < 2) return [];
   var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], idx = {};
   head.forEach(function (h, i) { if (idx[String(h)] === undefined) idx[String(h)] = i; });   // หัวซ้ำ (เช่น Other_Material_Label) ใช้ตัวแรก

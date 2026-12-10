@@ -33,6 +33,17 @@ var STU = {
   LOCK_TRIES: 3, LOCK_WAIT_MS: 10000                     // withLock_: ลองใหม่แบบ backoff
 };
 
+/**
+ * สเปรดชีตฐานข้อมูลของ e-EXAM — โปรเจกต์ Apps Script นี้เป็นแบบ standalone (ไม่ผูกกับชีต) จึงเปิดด้วย ID
+ * ตั้ง Script Property ชื่อ DB_SPREADSHEET_ID (ถ้าไม่ตั้ง จะลองใช้ชีตที่ผูกอยู่ ซึ่งใช้กับสคริปต์แบบ container-bound)
+ */
+function eexamDb_() {
+  var id = typeof PropertiesService !== 'undefined' ? PropertiesService.getScriptProperties().getProperty('DB_SPREADSHEET_ID') : '';
+  var db = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
+  if (!db) throw new Error('ไม่พบสเปรดชีตฐานข้อมูล: ตั้ง Script Property DB_SPREADSHEET_ID');
+  return db;
+}
+
 /* =====================================================================
  * ADAPTERS — ปรับ 4 ฟังก์ชันนี้ให้ตรงกับ backend จริง (ค่าเริ่มต้นเป็นตัวอย่างที่ใช้งานได้ถ้าโครงตรงตามหมายเหตุ)
  * ===================================================================== */
@@ -49,39 +60,38 @@ function requireUser_(token) {
   return { email: String(u.email || '').toLowerCase(), roles: u.roles || [] };
 }
 
-/** @return {{sessionId:string, termId:string}|null} รอบสอบที่เปิดใช้งานอยู่ */
+/** @return {{sessionId:string, termId:string}|null} รอบสอบที่เปิดใช้งานอยู่ (ชีต Exam_Sessions แถวที่ Status = open) */
 function getActiveSession_() {
-  var sh = SpreadsheetApp.getActive().getSheetByName('Sessions');                 // ADAPT: ชีต/คอลัมน์รอบสอบเดิม
+  var sh = eexamDb_().getSheetByName('Exam_Sessions');
   if (!sh || sh.getLastRow() < 2) return null;
-  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], c = {};
+  head.forEach(function (h, i) { c[String(h)] = i; });
   var rows = sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues();
-  var iActive = head.indexOf('active'), iId = head.indexOf('sessionId'), iTerm = head.indexOf('termId');
   for (var i = 0; i < rows.length; i++) {
-    if (rows[i][iActive] === true || String(rows[i][iActive]).toLowerCase() === 'true') {
-      return { sessionId: String(rows[i][iId]), termId: String(rows[i][iTerm]) };
-    }
+    if (String(rows[i][c.Status]).toLowerCase() === 'open') return { sessionId: String(rows[i][c.Session_ID]), termId: String(rows[i][c.Term_ID]) };
   }
   return null;
 }
 
 /**
- * ตอน (วิชา–ตอน) ของรอบสอบ รวมผู้สอนทุกคน (ผู้สอนร่วมด้วย)
+ * ตอน (วิชา–ตอน) ของรอบสอบ — อ่านจาก Exam_Responses (Section_Key รูปแบบ "2/2569-MID|128305|001|000")
+ * ผู้รับผิดชอบ = Responsible_Email
+ * ADAPT: ผู้สอนร่วมที่ไม่ได้เป็นผู้รับผิดชอบอยู่ใน Courses_Import (Coinstructors_Raw เป็นชื่อ ต้องจับคู่อีเมลผ่าน Contacts)
+ *        ถ้าต้องการให้ผู้สอนร่วมดูรายชื่อนักศึกษาได้ ให้เติมอีเมลเหล่านั้นใน instructorEmails
  * @return {{courseNo:string, secLec:string, secLab:string, instructorEmails:string[], responsibleEmail:string}|null}
  */
 function getSectionByKey_(sessionId, sectionKey) {
-  var sh = SpreadsheetApp.getActive().getSheetByName('Sections');                 // ADAPT: ชีตวิชา–ตอนเดิม
+  var sh = eexamDb_().getSheetByName('Exam_Responses');
   if (!sh || sh.getLastRow() < 2) return null;
-  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], c = {};
+  head.forEach(function (h, i) { if (c[String(h)] === undefined) c[String(h)] = i; });
   var rows = sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues();
-  var c = {}; head.forEach(function (h, i) { c[h] = i; });
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i];
-    if (String(r[c.sessionId]) === String(sessionId) && String(r[c.sectionKey]) === String(sectionKey)) {
-      return {
-        courseNo: stuCourse_(r[c.courseNo]), secLec: stuSec_(r[c.secLec]), secLab: stuSec_(r[c.secLab]),
-        instructorEmails: String(r[c.instructorEmails] || '').split(',').map(stuLower_).filter(Boolean),
-        responsibleEmail: stuLower_(r[c.responsibleEmail])
-      };
+    if (String(r[c.Session_ID]) === String(sessionId) && String(r[c.Section_Key]) === String(sectionKey)) {
+      var resp = stuLower_(r[c.Responsible_Email]);
+      return { courseNo: stuCourse_(r[c.Course_Code]), secLec: stuSec_(r[c.Sec]), secLab: stuSec_(r[c.Lab]),
+               instructorEmails: resp ? [resp] : [], responsibleEmail: resp };
     }
   }
   return null;
@@ -222,7 +232,7 @@ function stuWithLock_(fn, waitMs) {
 }
 
 function stuSheet_(name, headers) {
-  var ss = SpreadsheetApp.getActive();
+  var ss = eexamDb_();
   var sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
@@ -284,7 +294,7 @@ function replaceTermStudents_(termId, newRows, actor, nowIso) {
 
 /** อ่านนักศึกษาของตอน (ไม่รวมแถวที่ soft delete) — คืน object ตามชื่อหัว */
 function readSectionStudents_(termId, sec) {
-  var sh = SpreadsheetApp.getActive().getSheetByName(STU.SHEET);
+  var sh = eexamDb_().getSheetByName(STU.SHEET);
   if (!sh || sh.getLastRow() < 2) return [];
   var map = stuHeaderMap_(sh), data = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues(), out = [];
   for (var i = 0; i < data.length; i++) {
@@ -302,7 +312,7 @@ function readSectionStudents_(termId, sec) {
  */
 function purgeDeletedStudents_(olderThanDays, actor) {
   return stuWithLock_(function () {
-    var sh = SpreadsheetApp.getActive().getSheetByName(STU.SHEET);
+    var sh = eexamDb_().getSheetByName(STU.SHEET);
     if (!sh || sh.getLastRow() < 2) return { purged: 0 };
     var map = stuHeaderMap_(sh), width = sh.getLastColumn(), cutoff = Date.now() - Math.max(0, +olderThanDays || 0) * 86400000;
     var data = sh.getRange(2, 1, sh.getLastRow() - 1, width).getValues();
