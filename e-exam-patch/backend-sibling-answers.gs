@@ -12,7 +12,8 @@
  *   - ไม่ส่งชื่อ/อีเมลผู้ตอบ ไม่ส่งชื่อไฟล์ ส่งแค่จำนวนไฟล์
  *   - อ่านเฉพาะตอนที่สถานะ submitted (ร่างที่ยังไม่ส่งไม่ถูกเปิดเผย)
  *
- * พึ่ง requireUser_, getActiveSession_ ที่นิยามไว้ใน backend-student-list.gs (ADAPTERS)
+ * ไฟล์นี้เป็นไลบรารีล้วน (ไม่เรียก requireUser_) — API ที่หน้าเว็บเรียกอยู่ใน backend-sibling-api.gs
+ * พึ่ง eexamDb_ (backend-common.gs)
  * อ้างคอลัมน์ด้วย "ชื่อหัว" ตามมาตรฐาน TA-Connect BLUEPRINT ข้อ 5.1
  */
 
@@ -200,15 +201,4 @@ function sibReadRows_() {
   return sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues().map(function (r) {
     var o = {}; Object.keys(idx).forEach(function (k) { o[k] = r[idx[k]]; }); return o;
   });
-}
-
-/** @return {Object<string, Object[]>} sectionKey ของตอนที่ฉันยังไม่ตอบ → คำตอบของตอนอื่นในวิชาเดียวกัน */
-function listSiblingAnswers(token) {
-  SIB_SCHED_ = null;
-  var user = requireUser_(token);
-  var session = getActiveSession_();
-  if (!session) return {};
-  var me = sibLower_(user.email);
-  if (!me) return {};
-  return sibBuildMap_(sibReadRows_(), session.sessionId, me);
 }

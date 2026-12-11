@@ -46,8 +46,8 @@ function mk(opts = {}) {
     Utilities: { sleep() {}, formatDate: (d, tz, f) => ({ 'yyyy-MM-dd': opts.today || '2026-12-13', 'HH:mm': opts.time || '13:00', 'dd/MM/yyyy HH:mm': '13/12/2026 13:00', 'yyyyMMdd_HHmm': '20261213_1300' }[f] || '') },
     Session: { getActiveUser: () => ({ getEmail: () => 'admin@x.ac.th' }) } };
   vm.createContext(ctx);
-  for (const f of ['backend-student-list.gs', 'backend-sibling-answers.gs', 'backend-reminder-email.gs', 'backend-autofill.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
-  vm.runInContext(`getActiveSession_ = function(){ return {sessionId:'${S}', termId:'2/2569'}; };`, ctx);
+  for (const f of ['backend-common.gs', 'backend-student-list.gs', 'backend-sibling-answers.gs', 'backend-sibling-api.gs', 'backend-reminder-email.gs', 'backend-autofill.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
+  vm.runInContext(`eexamActiveSession_ = function(){ return {sessionId:'${S}', termId:'2/2569'}; };`, ctx);
   return { ctx, sheets };
 }
 const run = (c, code) => vm.runInContext(code, c);
@@ -94,7 +94,7 @@ T('เติมจริง: เขียนคำตอบ+เครื่อ�
   assert.deepStrictEqual(rowOf(sheets, `${S}|200|1|000`), o200);                                                       // ตอนที่ข้ามไม่ถูกแตะ
   assert.strictEqual(rowOf(sheets, `${S}|100|2|000`).Reviewed_By, '');                                                 // ตอนที่ส่งแล้วไม่ถูกแตะ
   const bk = sheets.AutoFillBackup_20261213_1300; assert.strictEqual(bk.getLastRow(), 1 + 3); assert.strictEqual(bk.cells['2,7'], 'confirmed');
-  const au = sheets.Audit_Log; assert.strictEqual(au.cells[au.last + ',4'], 'autofill_applied'); assert(au.cells[au.last + ',7'].includes('filled=3'));
+  const au = sheets.Audit_Log; assert.strictEqual(au.cells[au.last + ',3'], 'autofill_applied'); assert(au.cells[au.last + ',5'].includes('filled=3'));
   assert.strictEqual(run(ctx, 'applyAutoFillFromSiblings({apply:true, confirm:true})').filled, 0);                    // รันซ้ำ: ตอนที่เติมแล้วเป็น submitted
 });
 T('ย้อนกลับ: คืนแถวเดิมทั้งแถวจากชีตสำรอง และป้องกันชื่อชีต/หัวตารางไม่ตรง', () => {
@@ -108,5 +108,5 @@ T('ย้อนกลับ: คืนแถวเดิมทั้งแถว
 T('หัวตารางไม่ครบ → error ชัดเจน; ไม่มีรอบที่เปิด → error', () => {
   const { ctx, sheets } = mk(); sheets.Exam_Responses.cells['1,13'] = 'Review_Reasonx';
   assert.throws(() => run(ctx, 'previewAutoFill()'), /หัวตารางไม่ครบ: Review_Reason/);
-  const n = mk(); run(n.ctx, 'getActiveSession_ = function(){ return null; };'); assert.throws(() => run(n.ctx, 'previewAutoFill()'), /ไม่มีรอบสอบที่เปิดใช้งาน/);
+  const n = mk(); run(n.ctx, 'eexamActiveSession_ = function(){ return null; };'); assert.throws(() => run(n.ctx, 'previewAutoFill()'), /ไม่มีรอบสอบที่เปิดใช้งาน/);
 });

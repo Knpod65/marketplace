@@ -32,8 +32,8 @@ function ctxWith(rows, head = HEAD, extra = {}) {
   const sheets = Object.assign({ Exam_Responses: new Sheet([head, ...rows.map(r => head.map(h => r[h] ?? ''))]) }, extra);
   const ctx = { console, SpreadsheetApp: { getActive: () => ({ getSheetByName: n => sheets[n] || null }) } };
   vm.createContext(ctx);
-  for (const f of ['backend-student-list.gs', 'backend-sibling-answers.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
-  vm.runInContext(`getActiveSession_ = function(){ return {sessionId:'S1', termId:'2569-2'}; };
+  for (const f of ['backend-common.gs', 'backend-student-list.gs', 'backend-sibling-answers.gs', 'backend-sibling-api.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
+  vm.runInContext(`eexamActiveSession_ = function(){ return {sessionId:'S1', termId:'2569-2'}; };
     requireUser_ = function(t){ if(!t) throw new Error('UNAUTHENTICATED'); return {email: t, roles: []}; };`, ctx);
   return ctx;
 }
@@ -60,7 +60,7 @@ T('ผู้ใช้ที่ไม่มีตอนค้างได้ {} /
   const c = ctxWith(DATA);
   assert.deepStrictEqual(run(c, "listSiblingAnswers('nobody@x.ac.th')"), {});
   assert.throws(() => run(c, "listSiblingAnswers('')"), /UNAUTHENTICATED/);
-  run(c, "getActiveSession_ = function(){ return null; };");
+  run(c, "eexamActiveSession_ = function(){ return null; };");
   assert.deepStrictEqual(run(c, "listSiblingAnswers('me@x.ac.th')"), {});
 });
 T('อีเมลไม่สนตัวพิมพ์ และสลับลำดับคอลัมน์ในชีตได้ (อ้างด้วยชื่อหัว)', () => {

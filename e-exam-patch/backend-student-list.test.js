@@ -21,11 +21,11 @@ function freshContext() {
     console,
     SpreadsheetApp: { getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet()) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => ctx.__lockFails-- <= 0 ? true : false, waitLock() {}, releaseLock() { ctx.__released++; } }) },
-    Utilities: { sleep() { ctx.__slept++; } },
+    Utilities: { sleep() { ctx.__slept++; }, formatDate: () => '10/12/2026 13:00' },
     __lockFails: 0, __released: 0, __slept: 0,
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, 'backend-student-list.gs'), 'utf8'), ctx);
+  for (const f of ['backend-common.gs', 'backend-student-list.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
   return { ctx, sheets };
 }
 const run = (c, code) => vm.runInContext(code, c);
@@ -114,13 +114,13 @@ T('replaceTermStudents_: หัวตารางไม่ครบ → โย�
 T('lock: ล็อกไม่ได้ → ลองใหม่แบบ backoff แล้วโยน error, ปล่อย lock เมื่อสำเร็จ/ล้มเหลว', () => {
   const { ctx } = freshContext();
   ctx.__lockFails = 1;                                                      // ล้มเหลว 1 ครั้งแล้วได้ล็อก
-  assert.strictEqual(run(ctx, "stuWithLock_(function(){ return 42; })"), 42);
+  assert.strictEqual(run(ctx, "eexamLock_(function(){ return 42; })"), 42);
   assert.strictEqual(ctx.__slept, 1); assert.strictEqual(ctx.__released, 1);
   ctx.__lockFails = 99;
-  assert.throws(() => run(ctx, "stuWithLock_(function(){ return 1; })"), /กรุณาลองใหม่/);
+  assert.throws(() => run(ctx, "eexamLock_(function(){ return 1; })"), /กรุณาลองใหม่/);
   assert.strictEqual(ctx.__released, 1);                                    // ไม่ได้ล็อกก็ไม่ปล่อย
   ctx.__lockFails = 0;
-  assert.throws(() => run(ctx, "stuWithLock_(function(){ throw new Error('boom'); })"), /boom/);
+  assert.throws(() => run(ctx, "eexamLock_(function(){ throw new Error('boom'); })"), /boom/);
   assert.strictEqual(ctx.__released, 2);                                    // ล้มกลางทางยังปล่อย (finally)
 });
 T('etlPullStudents_: ต้นทางว่าง → โยน error และข้อมูลเดิมไม่หาย/ไม่ถูก soft delete', () => {
@@ -135,8 +135,8 @@ T('etlPullStudents_: บันทึก Audit_Log โดยไม่มีข้
   const { ctx, sheets } = freshContext(); ctx.SRC = SRC; ctx.KNOWN = KNOWN;
   const r = run(ctx, "fetchOverloadStudents_ = function(){ return SRC; }; etlPullStudents_('2569-2',KNOWN,'a@x')");
   assert.strictEqual(r.studentRows, 4); assert.strictEqual(r.replacedRows, 0);
-  const au = sheets.Audit_Log; assert.strictEqual(au.cells['2,4'], 'students_synced'); assert.strictEqual(au.cells['2,3'], 'a@x');
-  assert(/^LOG-\d{14}[0-9a-f]{4}$/.test(au.cells['2,1']));
+  const au = sheets.Audit_Log; assert.strictEqual(au.cells['2,3'], 'students_synced'); assert.strictEqual(au.cells['2,2'], 'a@x');
+  assert(/^LOG-\d+$/.test(au.cells['2,1']));
   ['660001', 'สมชาย', 'ใจดี'].forEach(p => assert(!JSON.stringify(au.cells).includes(p)));
 });
 T('purgeDeletedStudents_: ล้างเฉพาะแถว soft delete ที่เกินกำหนด', () => {
@@ -153,7 +153,7 @@ function withSection(ctx, extra) {
   run(ctx, `
     fetchOverloadStudents_ = function(){ return SRC; };
     etlPullStudents_('2569-2', KNOWN, 'a@x');
-    getActiveSession_ = function(){ return {sessionId:'MID-2569-2', termId:'2569-2'}; };
+    eexamActiveSession_ = function(){ return {sessionId:'MID-2569-2', termId:'2569-2'}; };
     getSectionByKey_ = function(sid,key){ return key==='S1' ? {courseNo:'126101',secLec:'001',secLab:'000',instructorEmails:['a@x.ac.th','co@x.ac.th'],responsibleEmail:'a@x.ac.th'} : null; };
     ${extra}`);
 }
@@ -182,7 +182,7 @@ T('getSectionStudents: ผู้อื่น/ไม่มี token/ตอนไ�
   assert.throws(() => run(ctx, "getSectionStudents('','S1')"), /UNAUTHENTICATED/);
   assert.throws(() => run(ctx, "getSectionStudents('tok','')"), /ไม่ได้ระบุ/);
   const au = sheets.Audit_Log, actions = [];
-  for (let r = 2; r <= au.getLastRow(); r++) actions.push(au.cells[r + ',4']);
+  for (let r = 2; r <= au.getLastRow(); r++) actions.push(au.cells[r + ',3']);
   assert.deepStrictEqual(actions, ['students_synced', 'student_list_denied', 'student_list_not_found']);
   const dump = JSON.stringify(au.cells);
   ['660001', 'สมชาย', 'ใจดี'].forEach(p => assert(!dump.includes(p), 'audit leaked ' + p));
@@ -191,6 +191,6 @@ T('getSectionStudents: ตอนที่ไม่มีนักศึกษา
   const { ctx, sheets } = freshContext(); ctx.SRC = SRC; ctx.KNOWN = KNOWN;
   withSection(ctx, "requireUser_ = function(){ return {email:'boss@x.ac.th',roles:['admin']}; }; getSectionByKey_ = function(){ return {courseNo:'126101',secLec:'009',secLab:'000',instructorEmails:[],responsibleEmail:''}; };");
   assert.deepStrictEqual(run(ctx, "getSectionStudents('tok','S9')"), []);
-  assert.strictEqual(sheets.Audit_Log.cells[sheets.Audit_Log.getLastRow() + ',4'], 'student_list_view');
-  assert(sheets.Audit_Log.cells[sheets.Audit_Log.getLastRow() + ',7'].endsWith('count=0'));
+  assert.strictEqual(sheets.Audit_Log.cells[sheets.Audit_Log.getLastRow() + ',3'], 'student_list_view');
+  assert(sheets.Audit_Log.cells[sheets.Audit_Log.getLastRow() + ',5'].endsWith('count=0'));
 });

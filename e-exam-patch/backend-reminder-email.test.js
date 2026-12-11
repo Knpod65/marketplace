@@ -43,8 +43,8 @@ function mk(opts = {}) {
     Utilities: { sleep() {}, formatDate: (d, tz, f) => ({ yyyyMMdd: '20261210', 'yyyy-MM-dd': '2026-12-10', 'HH:mm': '13:00' }[f] || '10/12/2026 13:00') },
     Session: { getActiveUser: () => ({ getEmail: () => 'admin@x.ac.th' }), getEffectiveUser: () => ({ getEmail: () => 'owner@gmail.com' }) } };
   vm.createContext(ctx);
-  for (const f of ['backend-student-list.gs', 'backend-sibling-answers.gs', 'backend-reminder-email.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
-  vm.runInContext(`getActiveSession_ = function(){ return {sessionId:'${S}', termId:'2/2569'}; };`, ctx);
+  for (const f of (process.env.BUNDLE ? ['apps-script/EmailReminder.gs'] : ['backend-common.gs', 'backend-student-list.gs', 'backend-sibling-answers.gs', 'backend-sibling-api.gs', 'backend-reminder-email.gs'])) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
+  vm.runInContext(`eexamActiveSession_ = function(){ return {sessionId:'${S}', termId:'2/2569'}; };`, ctx);
   return { ctx, sheets, props, mails };
 }
 const run = (c, code) => vm.runInContext(code, c);
@@ -100,7 +100,7 @@ T('ส่ง: ต้องตั้งลิงก์/วันครบกำ�
   assert(w.replyTo === 'atikant.s@cmu.ac.th' && w.htmlBody.includes('อาจารย์ <b>ผศ.ดร.วรพงศ์ ตระการศิรินนท์</b>') && w.body.includes('ติดต่อได้ที่ atikant.s@cmu.ac.th') && w.subject.includes('ค้างมา 9 วัน') && w.subject.includes('12 ธันวาคม 2569'));
   const r2 = run(m.ctx, 'sendRemindersToAll({confirm:true})'); assert.strictEqual(r2.sent, 0); assert.strictEqual(m.mails.length, 8);          // ส่งซ้ำไม่ได้
   assert.strictEqual(run(m.ctx, 'sendRemindersToAll({confirm:true, force:true})').sent, 8);
-  assert.strictEqual(m.sheets.Audit_Log.cells[m.sheets.Audit_Log.last + ',4'], 'reminders_sent');
+  assert.strictEqual(m.sheets.Audit_Log.cells[m.sheets.Audit_Log.last + ',3'], 'reminders_sent');
 });
 T('ส่ง: เฉพาะที่ค้าง / โควตาไม่พอ / ผู้รับบางคนล้มเหลวต้องไม่หยุดคนอื่น และไม่บันทึกว่าส่งแล้ว', () => {
   const a = mk({ props: PROPS }); const ra = run(a.ctx, 'sendRemindersToAll({confirm:true, onlyPending:true})');

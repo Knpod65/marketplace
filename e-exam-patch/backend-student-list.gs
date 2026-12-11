@@ -11,13 +11,12 @@
  * ส่งกลับเฉพาะ DTO, บันทึก Audit_Log
  *
  * ไฟล์นี้ไม่รู้โครงภายในของ backend เดิม จึงรวมจุดเชื่อมต่อทั้งหมดไว้ที่บล็อก "ADAPTERS" ด้านล่าง
- * (requireUser_, getActiveSession_, getSectionByKey_, fetchOverloadStudents_) ที่เหลือเป็นโค้ดใช้งานได้เลย
+ * (requireUser_, getSectionByKey_, fetchOverloadStudents_) ที่เหลือเป็นโค้ดใช้งานได้เลย
  * และมีชุดทดสอบ backend-student-list.test.js (รันด้วย `node backend-student-list.test.js` โหลดไฟล์นี้ใน vm พร้อม mock ของ SpreadsheetApp/LockService) ครอบคลุมสิทธิ์ การ normalize และการแทนที่ทั้งภาค
  */
 
 var STU = {
   SHEET: 'Students',
-  AUDIT_SHEET: 'Audit_Log',
   // ลำดับหัวตารางตอนสร้างชีตใหม่ — โค้ดอื่นอ้างคอลัมน์ด้วย "ชื่อหัว" ผ่าน stuHeaderMap_ ไม่ใช้เลขตายตัว (blueprint 5.1)
   HEADERS: ['studentRowId', 'termId', 'studentId', 'firstName', 'lastName', 'courseNo', 'secLec', 'secLab',
             'registType', 'major', 'facId', 'facName', 'pulledAt',
@@ -27,22 +26,9 @@ var STU = {
               'pulledAt', 'Created_At', 'Updated_At'],
   // คอลัมน์ข้อความอิสระ: ใส่ ' นำหน้าถ้าขึ้นต้นด้วย = + - @ (กัน formula injection, blueprint 5.2)
   FREE_TEXT_COLS: ['firstName', 'lastName', 'major', 'facName'],
-  AUDIT_HEADERS: ['Audit_Id', 'At', 'Actor', 'Action', 'Entity', 'Entity_Id', 'Detail'],
   ALLOWED_ROLES: ['admin'],                              // role ที่ดูได้ทุกตอน (ผู้สอนของตอนนั้นดูได้เสมอ)
-  MAX_ROWS: 60000,                                       // เพดานป้องกันไฟล์ผิดรูปแบบ
-  LOCK_TRIES: 3, LOCK_WAIT_MS: 10000                     // withLock_: ลองใหม่แบบ backoff
+  MAX_ROWS: 60000                                        // เพดานป้องกันไฟล์ผิดรูปแบบ
 };
-
-/**
- * สเปรดชีตฐานข้อมูลของ e-EXAM — โปรเจกต์ Apps Script นี้เป็นแบบ standalone (ไม่ผูกกับชีต) จึงเปิดด้วย ID
- * ตั้ง Script Property ชื่อ DB_SPREADSHEET_ID (ถ้าไม่ตั้ง จะลองใช้ชีตที่ผูกอยู่ ซึ่งใช้กับสคริปต์แบบ container-bound)
- */
-function eexamDb_() {
-  var id = typeof PropertiesService !== 'undefined' ? PropertiesService.getScriptProperties().getProperty('DB_SPREADSHEET_ID') : '';
-  var db = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActive();
-  if (!db) throw new Error('ไม่พบสเปรดชีตฐานข้อมูล: ตั้ง Script Property DB_SPREADSHEET_ID');
-  return db;
-}
 
 /* =====================================================================
  * ADAPTERS — ปรับ 4 ฟังก์ชันนี้ให้ตรงกับ backend จริง (ค่าเริ่มต้นเป็นตัวอย่างที่ใช้งานได้ถ้าโครงตรงตามหมายเหตุ)
@@ -58,19 +44,6 @@ function requireUser_(token) {
   if (!raw) throw new Error('UNAUTHENTICATED');
   var u = JSON.parse(raw);
   return { email: String(u.email || '').toLowerCase(), roles: u.roles || [] };
-}
-
-/** @return {{sessionId:string, termId:string}|null} รอบสอบที่เปิดใช้งานอยู่ (ชีต Exam_Sessions แถวที่ Status = open) */
-function getActiveSession_() {
-  var sh = eexamDb_().getSheetByName('Exam_Sessions');
-  if (!sh || sh.getLastRow() < 2) return null;
-  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], c = {};
-  head.forEach(function (h, i) { c[String(h)] = i; });
-  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues();
-  for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][c.Status]).toLowerCase() === 'open') return { sessionId: String(rows[i][c.Session_ID]), termId: String(rows[i][c.Term_ID]) };
-  }
-  return null;
 }
 
 /**
@@ -220,17 +193,6 @@ function canViewStudents_(user, sec) {
  * ชีต Students / Audit_Log
  * ===================================================================== */
 
-/** withLock_ ตาม blueprint 5.1: ลองใหม่แบบ backoff, ปล่อย lock ใน finally เสมอ */
-function stuWithLock_(fn, waitMs) {
-  var lock = LockService.getScriptLock(), got = false;
-  for (var i = 0; i < STU.LOCK_TRIES && !got; i++) {
-    got = lock.tryLock(waitMs || STU.LOCK_WAIT_MS);
-    if (!got && i < STU.LOCK_TRIES - 1) Utilities.sleep(250 * Math.pow(2, i));
-  }
-  if (!got) throw new Error('ระบบกำลังประมวลผลอยู่ กรุณาลองใหม่อีกครั้งในอีกสักครู่');
-  try { return fn(); } finally { lock.releaseLock(); }
-}
-
 function stuSheet_(name, headers) {
   var ss = eexamDb_();
   var sh = ss.getSheetByName(name);
@@ -270,7 +232,7 @@ function stuRowToObj_(row, map) {
  * แล้วเพิ่มแถวชุดใหม่ ภาคอื่นไม่ถูกแตะ (ทั้งหมดอยู่ใน lock เดียว)
  */
 function replaceTermStudents_(termId, newRows, actor, nowIso) {
-  return stuWithLock_(function () {
+  return eexamLock_(function () {
     var sh = stuSheet_(STU.SHEET, STU.HEADERS), map = stuHeaderMap_(sh), width = sh.getLastColumn();
     var by = stuStr_(actor) || 'system', at = nowIso || new Date().toISOString();
     var softDeleted = 0, last = sh.getLastRow();
@@ -311,7 +273,7 @@ function readSectionStudents_(termId, sec) {
  * ชื่อลงท้ายด้วย _ จึงไม่ถูกเรียกจากหน้าเว็บ (ไม่ต้องใส่ใน whitelist ของ apiCall)
  */
 function purgeDeletedStudents_(olderThanDays, actor) {
-  return stuWithLock_(function () {
+  return eexamLock_(function () {
     var sh = eexamDb_().getSheetByName(STU.SHEET);
     if (!sh || sh.getLastRow() < 2) return { purged: 0 };
     var map = stuHeaderMap_(sh), width = sh.getLastColumn(), cutoff = Date.now() - Math.max(0, +olderThanDays || 0) * 86400000;
@@ -325,26 +287,10 @@ function purgeDeletedStudents_(olderThanDays, actor) {
     if (purged) {
       sh.getRange(2, 1, data.length, width).clearContent();
       if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
-      auditLog_({ email: stuStr_(actor) || 'system' }, 'students_purged', STU.SHEET, '-', 'rows=' + purged);
+      eexamAudit_({ email: stuStr_(actor) || 'system' }, 'students_purged', STU.SHEET, '-', 'rows=' + purged);
     }
     return { purged: purged };
   });
-}
-
-/* =====================================================================
- * Audit_Log (ชีตกลางตาม blueprint) — ไม่เก็บชื่อ/รหัสนักศึกษา
- * ADAPT: ถ้า e-exam มีฟังก์ชัน audit กลางอยู่แล้ว ให้เปลี่ยนตัวนี้ไปเรียกของเดิม
- * ===================================================================== */
-function auditLog_(user, action, entity, entityId, detail) {
-  try {
-    stuWithLock_(function () {
-      var id = 'LOG-' + new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14) + ('0000' + Math.floor(Math.random() * 65536).toString(16)).slice(-4);
-      stuSheet_(STU.AUDIT_SHEET, STU.AUDIT_HEADERS)
-        .appendRow([id, new Date().toISOString(), user && user.email || 'system', action, entity, entityId, detail]);
-    }, 5000);
-  } catch (e) { /* audit ล้มเหลวต้องไม่ทำให้งานหลักล้ม แต่ต้องมีร่องรอย */
-    console.error('audit failed: ' + e.message);
-  }
 }
 
 /* =====================================================================
@@ -361,21 +307,21 @@ function getSectionStudents(token, sectionKey) {
   var key = stuStr_(sectionKey);
   if (!key) throw new Error('ไม่ได้ระบุวิชา–ตอน');
 
-  var session = getActiveSession_();
+  var session = eexamActiveSession_();
   if (!session) throw new Error('ยังไม่มีรอบสอบที่เปิดใช้งาน');
 
   var sec = getSectionByKey_(session.sessionId, key);
   if (!sec) {
-    auditLog_(user, 'student_list_not_found', 'Section', key, 'term=' + session.termId);
+    eexamAudit_(user, 'student_list_not_found', 'Section', key, 'term=' + session.termId);
     throw new Error('ไม่พบวิชา–ตอนนี้ในรอบสอบที่เปิดอยู่');
   }
   if (!canViewStudents_(user, sec)) {
-    auditLog_(user, 'student_list_denied', 'Section', key, 'term=' + session.termId);
+    eexamAudit_(user, 'student_list_denied', 'Section', key, 'term=' + session.termId);
     throw new Error('ไม่มีสิทธิ์ดูรายชื่อนักศึกษา');
   }
 
   var rows = readSectionStudents_(session.termId, sec);
-  auditLog_(user, 'student_list_view', 'Section', key, 'term=' + session.termId + ';count=' + rows.length);
+  eexamAudit_(user, 'student_list_view', 'Section', key, 'term=' + session.termId + ';count=' + rows.length);
 
   return rows
     .sort(function (a, b) { return String(a.studentId) < String(b.studentId) ? -1 : String(a.studentId) > String(b.studentId) ? 1 : 0; })
@@ -409,7 +355,7 @@ function etlPullStudents_(termId, knownSectionKeys, actorEmail) {
   var w = replaceTermStudents_(termId, built.rows, actorEmail, nowIso);   // เขียนสำเร็จเท่านั้นจึง soft delete ชุดเดิม (ผิดพลาดกลางทางข้อมูลเดิมไม่หาย)
   var result = { studentRows: built.rows.length, studentCount: built.students, sectionsWithStudents: built.sections,
                  orphanStudentRows: built.orphan, invalidRows: built.invalid, duplicateRows: built.duplicates, replacedRows: w.softDeleted };
-  auditLog_({ email: stuStr_(actorEmail) || 'system' }, 'students_synced', 'Term', termId,
+  eexamAudit_({ email: stuStr_(actorEmail) || 'system' }, 'students_synced', 'Term', termId,
             'rows=' + result.studentRows + ';students=' + result.studentCount + ';replaced=' + result.replacedRows);
   return result;
 }

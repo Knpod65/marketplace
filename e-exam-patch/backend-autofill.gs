@@ -20,7 +20,7 @@
  *   - ทำเครื่องหมายแถวที่เติม: Status = submitted, Reviewed_By = system:auto-fill-from-siblings, Review_Reason = AUTO_FILL ... (คอลัมน์ Review_* ว่างทุกแถวในข้อมูลจริง)
  *   - สำรองแถวเดิมทั้งแถวไว้ในชีต AutoFillBackup_<เวลา> ก่อนแก้ และบันทึก Audit_Log
  *
- * พึ่ง eexamDb_, auditLog_, stuWithLock_ (backend-student-list.gs), sib* (backend-sibling-answers.gs),
+ * พึ่ง eexamDb_, eexamAudit_, eexamLock_, eexamActiveSession_ (backend-common.gs), sib* (backend-sibling-answers.gs),
  * remSessionInfo_ (backend-reminder-email.gs)
  */
 
@@ -123,7 +123,7 @@ function afNow_() {
 
 function afSessionAndPlan_() {
   SIB_SCHED_ = null;
-  var session = getActiveSession_();
+  var session = eexamActiveSession_();
   if (!session) throw new Error('ไม่มีรอบสอบที่เปิดใช้งาน');
   var t = afRead_();
   return { session: session, t: t, plan: afPlan_(t.objs, session.sessionId, sibScheduleMap_()), info: remSessionInfo_(session.sessionId) };
@@ -158,7 +158,7 @@ function applyAutoFillFromSiblings(opts) {
   catch (e) { ok = opts.confirm === true; if (!ok) throw new Error('ไม่มีกล่องยืนยัน: เรียก applyAutoFillFromSiblings({apply:true, confirm:true})'); }
   if (!ok) { console.log('ยกเลิก'); return { filled: 0, cancelled: true }; }
 
-  return stuWithLock_(function () {
+  return eexamLock_(function () {
     var t = afRead_();                                                    // อ่านใหม่ใน lock กันข้อมูลเปลี่ยนระหว่างรอ
     var plan = afPlan_(t.objs, p.session.sessionId, sibScheduleMap_());
     var rowOf = {};
@@ -180,7 +180,7 @@ function applyAutoFillFromSiblings(opts) {
       if (t.idx.Auto_Saved_At !== undefined) row[t.idx.Auto_Saved_At] = n.stamp;
       t.sh.getRange(2 + i, 1, 1, t.width).setValues([row]);
     });
-    auditLog_({ email: (typeof Session !== 'undefined' && Session.getActiveUser().getEmail()) || 'system' }, 'autofill_applied', 'Session', p.session.sessionId,
+    eexamAudit_({ email: (typeof Session !== 'undefined' && Session.getActiveUser().getEmail()) || 'system' }, 'autofill_applied', 'Session', p.session.sessionId,
               'filled=' + plan.fills.length + ';skipped=' + plan.skipped.length + ';backup=' + backupName);
     console.log('เติมแล้ว ' + plan.fills.length + ' ตอน · ข้าม ' + plan.skipped.length + ' ตอน · สำรองไว้ที่ชีต ' + backupName);
     return { filled: plan.fills.length, skipped: plan.skipped.length, backup: backupName, skippedList: plan.skipped };
@@ -190,7 +190,7 @@ function applyAutoFillFromSiblings(opts) {
 /** ย้อนกลับ: เขียนแถวเดิมจากชีตสำรองกลับเข้า Exam_Responses (จับคู่ด้วย Section_Key + Session_ID) */
 function undoAutoFillFromSiblings(sheetName) {
   if (!sheetName || sheetName.indexOf(AF.BACKUP_PREFIX) !== 0) throw new Error('ระบุชื่อชีตสำรอง (ขึ้นต้นด้วย ' + AF.BACKUP_PREFIX + ')');
-  return stuWithLock_(function () {
+  return eexamLock_(function () {
     var bk = eexamDb_().getSheetByName(sheetName);
     if (!bk || bk.getLastRow() < 2) throw new Error('ไม่พบชีตสำรองหรือไม่มีข้อมูล: ' + sheetName);
     var t = afRead_(), bw = bk.getLastColumn();
@@ -204,7 +204,7 @@ function undoAutoFillFromSiblings(sheetName) {
       if (i === undefined) return;
       t.sh.getRange(2 + i, 1, 1, t.width).setValues([r]); restored++;
     });
-    auditLog_({ email: (typeof Session !== 'undefined' && Session.getActiveUser().getEmail()) || 'system' }, 'autofill_undone', 'Sheet', sheetName, 'restored=' + restored);
+    eexamAudit_({ email: (typeof Session !== 'undefined' && Session.getActiveUser().getEmail()) || 'system' }, 'autofill_undone', 'Sheet', sheetName, 'restored=' + restored);
     console.log('ย้อนกลับแล้ว ' + restored + ' แถว');
     return { restored: restored };
   });

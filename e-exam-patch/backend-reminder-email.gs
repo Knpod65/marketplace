@@ -15,7 +15,7 @@
  *   sendReminderTestToMe()     ส่งตัวอย่างของอาจารย์คนหนึ่งให้ "ตัวเอง" เท่านั้น (ตั้ง REM_TEST_AS ก่อน)
  *   sendRemindersToAll()       ส่งให้อาจารย์ทุกคน (ยืนยันก่อนส่ง, กันส่งซ้ำในวันเดียวกัน, ตรวจโควตา, บันทึก Audit_Log)
  *
- * พึ่ง eexamDb_, auditLog_ (backend-student-list.gs) และ sibBuildMap_, sibDto_ (backend-sibling-answers.gs)
+ * พึ่ง eexamDb_, eexamAudit_, eexamLock_, eexamActiveSession_ (backend-common.gs) และ sibBuildMap_, sibDto_ (backend-sibling-answers.gs)
  * ไม่มีค่าที่ผูกตายตัวในโค้ด: ทุกค่าอ่านจาก Script Properties (REM_*)
  */
 
@@ -380,7 +380,7 @@ function remRecipients_(rows, sessionId) {
 
 function remPlan_() {
   SIB_SCHED_ = null;
-  var session = getActiveSession_();
+  var session = eexamActiveSession_();
   if (!session) throw new Error('ไม่มีรอบสอบที่เปิดใช้งาน');
   var rows = sibReadRows_();
   var emails = remRecipients_(rows, session.sessionId);
@@ -500,7 +500,7 @@ function sendRemindersToAll(opts) {
     } catch (e) { failed.push(rep.email); console.error('ส่งไม่สำเร็จ: ' + e.message); }
     Utilities.sleep(REM.PAUSE_MS);
   });
-  auditLog_({ email: Session.getActiveUser().getEmail() || 'system' }, 'reminders_sent', 'Session', plan.session.sessionId, 'sent=' + sent + ';failed=' + failed.length);
+  eexamAudit_({ email: Session.getActiveUser().getEmail() || 'system' }, 'reminders_sent', 'Session', plan.session.sessionId, 'sent=' + sent + ';failed=' + failed.length);
   console.log('ส่งแล้ว ' + sent + ' ฉบับ · ไม่สำเร็จ ' + failed.length + (failed.length ? ': ' + failed.join(', ') : ''));
   return { sent: sent, failed: failed.length, failedEmails: failed };
 }

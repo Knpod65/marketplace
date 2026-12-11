@@ -232,3 +232,11 @@ soft delete เฉพาะภาคเดียว, สลับคอลัม
 สอบในตารางทะเบียนแต่ไม่มีวัน–เวลาใน `Schedules`, ไม่มีตอนอื่นที่ส่งแล้ว, หรือ **ตอนนี้มีวันสอบในตารางทะเบียนแล้วแต่ตอนอื่นตอบว่าไม่ใช่สอบในตาราง** (เช่น ตอนออนไลน์ของ 140104)
 ไม่คัดลอกไฟล์ข้อสอบ ผู้รับผิดชอบ หรือบันทึกเกี่ยวกับนักศึกษา แถวที่เติมมี `Status=submitted`, `Reviewed_By=system:auto-fill-from-siblings`, `Review_Reason=AUTO_FILL …`
 และบันทึก `Audit_Log` (`autofill_applied` / `autofill_undone`)
+
+## 12. การนำขึ้น Apps Script (อีเมลเตือน) และลำดับไฟล์
+
+- โปรเจกต์ e-EXAM เป็น standalone → ตั้ง Script Property `DB_SPREADSHEET_ID` เป็น ID ของชีตฐานข้อมูล
+- ไฟล์ช่วยร่วม `backend-common.gs` (`eexamDb_`, `eexamLock_`, `eexamActiveSession_`, `eexamAudit_`) ต้องโหลดก่อนไฟล์อื่น; `eexamAudit_` เขียน Audit_Log ตามชื่อหัวคอลัมน์จริง (`Id, Actor_Email, Action, Entity_Key, Detail, Created_At, Old_Value, New_Value, Reason`)
+- `backend-sibling-answers.gs` เป็นไลบรารีล้วน; endpoint `listSiblingAnswers` อยู่ใน `backend-sibling-api.gs` (ต้องมี `requireUser_`)
+- วางเฉพาะอีเมล: รัน `node build-email-bundle.js` ได้ `apps-script/EmailReminder.gs` ไฟล์เดียว (ชื่อระดับบนสุดขึ้นต้น eexam/sib/rem จึงไม่ชนโค้ดเดิม) ทดสอบด้วย `BUNDLE=1 node backend-reminder-email.test.js`
+- ลำดับรัน: `setupReminderSettings()` → ตั้ง `REM_APP_URL`, `REM_FROM_ADDRESS` (ต้องเป็น Send-mail-as alias ของเจ้าของสคริปต์) → `sendReminderTestToMe()` → `previewReminders()` → `sendRemindersToAll({confirm:true})`
