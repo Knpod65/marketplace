@@ -38,16 +38,17 @@ function mk(opts = {}) {
   const props = Object.assign({}, opts.props || {}), mails = [], ctx = { console, SpreadsheetApp: { getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet([])) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; }, setProperties: o => Object.assign(props, o) }) },
-    MailApp: { sendEmail: o => { if (opts.failFor && o.to === opts.failFor) throw new Error('boom'); mails.push(o); }, getRemainingDailyQuota: () => opts.quota ?? 100 },
+    MailApp: { sendEmail: o => { if (opts.failFor && o.to === opts.failFor) throw new Error('boom'); mails.push(Object.assign({ via: 'MailApp' }, o)); }, getRemainingDailyQuota: () => opts.quota ?? 100 },
+    GmailApp: { getAliases: () => opts.aliases ?? ['dept@x.ac.th'], sendEmail: (to, subject, body, o) => { if (opts.failFor && to === opts.failFor) throw new Error('boom'); mails.push(Object.assign({ via: 'GmailApp', to, subject, body }, o)); } },
     Utilities: { sleep() {}, formatDate: (d, tz, f) => ({ yyyyMMdd: '20261210', 'yyyy-MM-dd': '2026-12-10', 'HH:mm': '13:00' }[f] || '10/12/2026 13:00') },
-    Session: { getActiveUser: () => ({ getEmail: () => 'admin@x.ac.th' }), getEffectiveUser: () => ({ getEmail: () => 'admin@x.ac.th' }) } };
+    Session: { getActiveUser: () => ({ getEmail: () => 'admin@x.ac.th' }), getEffectiveUser: () => ({ getEmail: () => 'owner@gmail.com' }) } };
   vm.createContext(ctx);
   for (const f of ['backend-student-list.gs', 'backend-sibling-answers.gs', 'backend-reminder-email.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
   vm.runInContext(`getActiveSession_ = function(){ return {sessionId:'${S}', termId:'2/2569'}; };`, ctx);
   return { ctx, sheets, props, mails };
 }
 const run = (c, code) => vm.runInContext(code, c);
-const PROPS = { REM_APP_URL: 'https://script.google.com/macros/s/TEST/exec', REM_DEADLINE_TEXT: '11 ธันวาคม 2569', REM_ROUND_NAME: 'กลางภาค 2/2569', REM_CONTACT_EMAIL: 'atikant.s@cmu.ac.th' };
+const PROPS = { REM_APP_URL: 'https://script.google.com/macros/s/TEST/exec', REM_DEADLINE_TEXT: '11 ธันวาคม 2569', REM_ROUND_NAME: 'กลางภาค 2/2569', REM_CONTACT_EMAIL: 'atikant.s@cmu.ac.th', REM_FROM_ADDRESS: 'dept@x.ac.th' };
 
 T('รายงานของอาจารย์: จำนวนรวม/เสร็จ/ค้าง และสรุปในวงเล็บของตอนที่เสร็จแล้ว', () => {
   const { ctx } = mk(); ctx.ROWS = DATA;
@@ -137,4 +138,29 @@ T('อาจารย์ที่ครบแล้วไม่เห็นข�
   const parts = run(ctx, "remAnswerParts_({examMode:'central', date:'2027-01-21', start:'15:30', end:'18:30', scheduleSource:'registrar', fileMode:'later', materials:{}})");
   assert.strictEqual(parts[1], '21/01/2027 15:30–18:30 (ตามตารางทะเบียน)');
   assert.strictEqual(run(ctx, "remAnswerParts_({examMode:'central', date:'', fileMode:'', materials:{}})")[1], 'ยังไม่มีวัน–เวลาในระบบ');
+});
+
+T('ผู้ส่ง: ส่งจาก alias ที่ตั้งไว้เท่านั้น (ไม่ใช่บัญชีเจ้าของสคริปต์), ตั้ง Reply-To เป็นอีเมลติดต่อ', () => {
+  const m = mk({ props: PROPS });
+  run(m.ctx, 'sendRemindersToAll({confirm:true})');
+  assert(m.mails.length === 8 && m.mails.every(x => x.via === 'GmailApp' && x.from === 'dept@x.ac.th' && x.replyTo === 'atikant.s@cmu.ac.th'));
+  assert(!m.mails.some(x => x.via === 'MailApp' || /owner@gmail/.test(JSON.stringify(x))), 'ห้ามส่งจากบัญชีเจ้าของสคริปต์');
+});
+T('ผู้ส่ง: ไม่ตั้ง REM_FROM_ADDRESS → ปฏิเสธ (ไม่ส่งสักฉบับ), ยกเว้นสั่ง allowDefaultSender', () => {
+  const { REM_FROM_ADDRESS, ...noFrom } = PROPS; const m = mk({ props: noFrom });
+  assert.throws(() => run(m.ctx, 'sendRemindersToAll({confirm:true})'), /ยังไม่ได้ตั้งอีเมลผู้ส่ง/); assert.strictEqual(m.mails.length, 0);
+  assert.strictEqual(run(m.ctx, 'sendRemindersToAll({confirm:true, allowDefaultSender:true})').sent, 8); assert(m.mails.every(x => x.via === 'MailApp'));
+});
+T('ผู้ส่ง: อีเมลที่ไม่ใช่ "Send mail as" → ปฏิเสธและบอกอีเมลที่ใช้ได้; เจ้าของบัญชีเองใช้ได้', () => {
+  const bad = mk({ props: Object.assign({}, PROPS, { REM_FROM_ADDRESS: 'someone@else.com' }) });
+  assert.throws(() => run(bad.ctx, 'sendRemindersToAll({confirm:true})'), /ไม่ได้ตั้งเป็น "Send mail as".*dept@x\.ac\.th/); assert.strictEqual(bad.mails.length, 0);
+  assert.throws(() => run(bad.ctx, 'sendReminderTestToMe()'), /ไม่ได้ตั้งเป็น "Send mail as"/);
+  const own = mk({ props: Object.assign({}, PROPS, { REM_FROM_ADDRESS: 'Owner@Gmail.com' }) });
+  assert.strictEqual(run(own.ctx, 'sendRemindersToAll({confirm:true})').sent, 8);
+});
+T('ทดสอบส่งให้ตัวเอง: ใช้ผู้ส่งตัวจริง และส่งถึงผู้รันเท่านั้น (ไม่ส่งถึงอาจารย์ที่ใช้จำลอง)', () => {
+  const m = mk({ props: Object.assign({}, PROPS, { REM_TEST_AS: 'worrapong.t@cmu.ac.th' }) });
+  run(m.ctx, 'sendReminderTestToMe()');
+  assert.strictEqual(m.mails.length, 1); assert.deepStrictEqual([m.mails[0].to, m.mails[0].from, m.mails[0].subject.startsWith('[ทดสอบ]')], ['admin@x.ac.th', 'dept@x.ac.th', true]);
+  assert(!m.mails.some(x => x.to === 'worrapong.t@cmu.ac.th'));
 });

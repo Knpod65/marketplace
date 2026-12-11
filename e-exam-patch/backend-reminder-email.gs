@@ -65,8 +65,8 @@ function setupReminderSettings() {
     // วันครบกำหนดอ่านจากระบบ (Exam_Sessions.Close_At) เอง ไม่ต้องตั้ง — REM_DEADLINE_TEXT ใช้เป็นค่าสำรองเท่านั้น
     REM_ROUND_NAME: 'กลางภาค 2/2569',
     REM_CONTACT_EMAIL: 'atikant.s@cmu.ac.th',
-    REM_FROM_NAME: 'ระบบ e-EXAM คณะรัฐศาสตร์และรัฐประศาสนศาสตร์ มช.'
-    // REM_FROM_ADDRESS: ถ้าจะส่งจากอีเมลอื่น ต้องเป็น "Send mail as" ของบัญชีเจ้าของสคริปต์ (เว้นว่าง = ใช้ผู้ส่งเริ่มต้น)
+    REM_FROM_NAME: 'ระบบ e-EXAM คณะรัฐศาสตร์และรัฐประศาสนศาสตร์ มช.',
+    REM_FROM_ADDRESS: ''   // ใส่อีเมลผู้ส่งของหน่วยงาน (ต้องเป็น "Send mail as" ของบัญชีเจ้าของสคริปต์) เว้นว่าง = ระบบปฏิเสธการส่ง
   };
   PropertiesService.getScriptProperties().setProperties(values, false);
   console.log('ตั้งค่าแล้ว: ' + Object.keys(values).join(', '));
@@ -408,12 +408,34 @@ function remAssertReady_(st, forSend) {
   if (forSend && !st.deadlineText) throw new Error('ไม่พบวันครบกำหนด: ตรวจ Close_At ของรอบในชีต Exam_Sessions หรือตั้ง REM_DEADLINE_TEXT สำรอง');
 }
 
+/**
+ * ผู้ส่งต้องถูกตั้งไว้ชัดเจน (REM_FROM_ADDRESS) และต้องเป็น "Send mail as" ของบัญชีเจ้าของสคริปต์ (หรือเป็นบัญชีเจ้าของเอง)
+ * ไม่ตั้ง = ปฏิเสธการส่ง กันหลุดไปส่งจากบัญชีส่วนตัวโดยไม่ตั้งใจ — ถ้าตั้งใจส่งจากบัญชีเจ้าของสคริปต์ ส่ง {allowDefaultSender:true}
+ * @return {string} อีเมลผู้ส่งที่ใช้ ('' = ผู้ส่งเริ่มต้นของบัญชีเจ้าของสคริปต์ เมื่อได้รับอนุญาต)
+ */
+function remAssertSender_(st, opts) {
+  var from = sibStr_(st.fromAddress);
+  if (!from) {
+    if (opts && opts.allowDefaultSender === true) return '';
+    throw new Error('ยังไม่ได้ตั้งอีเมลผู้ส่ง (REM_FROM_ADDRESS) — ตั้งเป็นอีเมลหน่วยงานที่เป็น "Send mail as" ของบัญชีเจ้าของสคริปต์ ' +
+                    '(ถ้าตั้งใจส่งจากบัญชีเจ้าของสคริปต์ ให้เรียกด้วย {allowDefaultSender:true})');
+  }
+  var owner = sibLower_(Session.getEffectiveUser().getEmail()), aliases = GmailApp.getAliases().map(sibLower_);
+  if (sibLower_(from) !== owner && aliases.indexOf(sibLower_(from)) < 0) {
+    throw new Error('อีเมลผู้ส่ง ' + from + ' ไม่ได้ตั้งเป็น "Send mail as" ของบัญชีเจ้าของสคริปต์ (Gmail > การตั้งค่า > บัญชีและการนำเข้า > ส่งเมลเป็น) ' +
+                    'อีเมลที่ใช้ได้: ' + aliases.join(', '));
+  }
+  return from;
+}
+
 function remSendOne_(to, rep, st, nowText, plan) {
   var ctx = remCtx_(to, plan, nowText);
-  var opts = { htmlBody: remRenderHtml_(rep, st, ctx), name: st.fromName, replyTo: st.contactEmail };
-  var subject = remSubject_(rep, st, ctx), text = remRenderText_(rep, st, ctx);
-  if (st.fromAddress) GmailApp.sendEmail(to, subject, text, { htmlBody: opts.htmlBody, name: opts.name, replyTo: opts.replyTo, from: st.fromAddress });
-  else MailApp.sendEmail({ to: to, subject: subject, body: text, htmlBody: opts.htmlBody, name: opts.name, replyTo: opts.replyTo });
+  remDeliver_(to, remSubject_(rep, st, ctx), remRenderText_(rep, st, ctx), remRenderHtml_(rep, st, ctx), st);
+}
+/** ส่งจริง: มีผู้ส่ง (alias) → GmailApp พร้อม from, ไม่มี (ได้รับอนุญาตแล้ว) → MailApp ผู้ส่งเริ่มต้น; ตั้ง Reply-To เป็นอีเมลติดต่อเสมอ */
+function remDeliver_(to, subject, text, html, st) {
+  if (sibStr_(st.fromAddress)) GmailApp.sendEmail(to, subject, text, { htmlBody: html, name: st.fromName, replyTo: st.contactEmail, from: st.fromAddress });
+  else MailApp.sendEmail({ to: to, subject: subject, body: text, htmlBody: html, name: st.fromName, replyTo: st.contactEmail });
 }
 
 /** ดูแผน ไม่ส่งอะไร */
@@ -422,26 +444,27 @@ function previewReminders() {
   var pend = plan.reports.filter(function (r) { return r.pendingCount > 0; }).length;
   var msg = 'รอบ ' + plan.session.sessionId + ' · ผู้รับ ' + plan.emails.length + ' คน (ค้าง ' + pend + ' คน, ครบแล้ว ' + (plan.emails.length - pend) +
             ' คน) · โควตาอีเมลที่เหลือวันนี้ ' + MailApp.getRemainingDailyQuota() +
-            ' · ลิงก์เว็บ: ' + (st.appUrl || 'ยังไม่ตั้ง') + ' · ครบกำหนด (จากระบบ): ' + (st.deadlineText || 'ไม่พบ') + ' · ค้างมาแล้ว ' + plan.pendingDays + ' วัน (เปิดรอบ ' + plan.openText + ')';
+            ' · ลิงก์เว็บ: ' + (st.appUrl || 'ยังไม่ตั้ง') + ' · ผู้ส่ง: ' + (st.fromAddress || 'ยังไม่ตั้ง (จะปฏิเสธการส่ง)') + ' · ครบกำหนด (จากระบบ): ' + (st.deadlineText || 'ไม่พบ') + ' · ค้างมาแล้ว ' + plan.pendingDays + ' วัน (เปิดรอบ ' + plan.openText + ')';
   console.log(msg);
   return msg;
 }
 
 /** ส่งตัวอย่างของอาจารย์หนึ่งคน (REM_TEST_AS) ให้ผู้รันสคริปต์เองเท่านั้น */
-function sendReminderTestToMe() {
+function sendReminderTestToMe(opts) {
   var plan = remPlan_(), st = remEffective_(remSettings_(), plan); remAssertReady_(st, false);
+  if (sibStr_(st.fromAddress)) remAssertSender_(st, opts);                 // ทดสอบด้วยผู้ส่งตัวจริง จะได้รู้ก่อนว่า alias ใช้ได้
   var asEmail = sibLower_(st.testAs);
   if (!asEmail || plan.emails.indexOf(asEmail) < 0) throw new Error('ตั้ง REM_TEST_AS เป็นอีเมลอาจารย์ที่มีตอนในรอบนี้ก่อน');
   var me = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail();
   var rep = remBuildReport_(plan.rows, plan.session.sessionId, asEmail);
   var ctx = remCtx_(asEmail, plan, remNowText_());
-  MailApp.sendEmail({ to: me, subject: '[ทดสอบ] ' + remSubject_(rep, st, ctx), body: remRenderText_(rep, st, ctx), htmlBody: remRenderHtml_(rep, st, ctx), name: st.fromName, replyTo: st.contactEmail });
+  remDeliver_(me, '[ทดสอบ] ' + remSubject_(rep, st, ctx), remRenderText_(rep, st, ctx), remRenderHtml_(rep, st, ctx), st);
   console.log('ส่งตัวอย่างให้ตัวเองแล้ว (อีเมลของอาจารย์ที่ใช้จำลองไม่ได้รับอะไร)');
 }
 
 /**
  * ส่งอีเมลสรุปให้อาจารย์ทุกคนที่เป็นผู้รับผิดชอบตอน (รวมคนที่ครบแล้ว เพื่อเป็นการรายงาน)
- * @param {{onlyPending?:boolean, force?:boolean}=} opts  onlyPending = ส่งเฉพาะคนที่ยังค้าง · force = ข้ามกันส่งซ้ำของวันนี้
+ * @param {{onlyPending?:boolean, force?:boolean, confirm?:boolean, allowDefaultSender?:boolean}=} opts  onlyPending = ส่งเฉพาะคนที่ยังค้าง · force = ข้ามกันส่งซ้ำของวันนี้ · allowDefaultSender = ยอมส่งจากบัญชีเจ้าของสคริปต์เมื่อไม่ได้ตั้ง REM_FROM_ADDRESS
  */
 function sendRemindersToAll(opts) {
   opts = opts || {};
@@ -458,9 +481,10 @@ function sendRemindersToAll(opts) {
   if (todo.length > quota) throw new Error('โควตาอีเมลวันนี้ไม่พอ: ต้องส่ง ' + todo.length + ' ฉบับ เหลือ ' + quota);
   if (!todo.length) { console.log('ไม่มีผู้รับที่ต้องส่ง (ส่งไปแล้วในวันนี้ ' + already.length + ' คน)'); return { sent: 0, failed: 0, skipped: already.length }; }
 
+  var sender = remAssertSender_(st, opts) || '(ผู้ส่งเริ่มต้นของบัญชีเจ้าของสคริปต์)';
   var ok = false;
   try {
-    ok = Browser.msgBox('ยืนยันการส่ง', 'ส่งอีเมลสรุปให้อาจารย์ ' + todo.length + ' คน (ค้าง ' + todo.filter(function (r) { return r.pendingCount > 0; }).length +
+    ok = Browser.msgBox('ยืนยันการส่ง', 'ส่งจาก ' + sender + ' ถึงอาจารย์ ' + todo.length + ' คน (ค้าง ' + todo.filter(function (r) { return r.pendingCount > 0; }).length +
       ' คน) ครบกำหนด ' + st.deadlineText + ' ใช่หรือไม่?', Browser.Buttons.OK_CANCEL) === 'ok';
   } catch (e) {                                          // รันนอกบริบทที่มีกล่องโต้ตอบ: ต้องเรียกด้วย {confirm:true}
     ok = opts.confirm === true;
