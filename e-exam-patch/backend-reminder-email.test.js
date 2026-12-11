@@ -33,12 +33,13 @@ const DATA = [
   R('999999', '1', '0', 'Other session', 'confirmed', 'old@cmu.ac.th', { Session_ID: '1/2569-MID' }),
 ];
 function mk(opts = {}) {
-  const sheets = { Exam_Responses: new Sheet([HEAD, ...DATA.map(r => HEAD.map(h => r[h] ?? ''))]), Users: new Sheet([['Email', 'Name', 'Role', 'Active'], ['worrapong.t@cmu.ac.th', 'ผศ.ดร.วรพงศ์ ตระการศิรินนท์', 'instructor', 'TRUE']]) };
+  const sheets = { Exam_Responses: new Sheet([HEAD, ...DATA.map(r => HEAD.map(h => r[h] ?? ''))]), Users: new Sheet([['Email', 'Name', 'Role', 'Active'], ['worrapong.t@cmu.ac.th', 'ผศ.ดร.วรพงศ์ ตระการศิรินนท์', 'instructor', 'TRUE']]),
+    Exam_Sessions: new Sheet([['Session_ID', 'Term_ID', 'Session_Type', 'Name', 'Open_At', 'Close_At', 'Status', 'Phase', 'Files_Close_At'], [S, '2/2569', 'MID', 'กลางภาค 2/69', opts.openAt ?? '01/12/2026 00:00', opts.closeAt ?? '13/12/2026 00:00', 'open', 'auto', '30/12/2026 00:00']]) };
   const props = Object.assign({}, opts.props || {}), mails = [], ctx = { console, SpreadsheetApp: { getActive: () => ({ getSheetByName: n => sheets[n] || null, insertSheet: n => (sheets[n] = new Sheet([])) }) },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; }, setProperties: o => Object.assign(props, o) }) },
     MailApp: { sendEmail: o => { if (opts.failFor && o.to === opts.failFor) throw new Error('boom'); mails.push(o); }, getRemainingDailyQuota: () => opts.quota ?? 100 },
-    Utilities: { sleep() {}, formatDate: (d, tz, f) => (f === 'yyyyMMdd' ? '20261210' : '10/12/2026 13:00') },
+    Utilities: { sleep() {}, formatDate: (d, tz, f) => ({ yyyyMMdd: '20261210', 'yyyy-MM-dd': '2026-12-10', 'HH:mm': '13:00' }[f] || '10/12/2026 13:00') },
     Session: { getActiveUser: () => ({ getEmail: () => 'admin@x.ac.th' }), getEffectiveUser: () => ({ getEmail: () => 'admin@x.ac.th' }) } };
   vm.createContext(ctx);
   for (const f of ['backend-student-list.gs', 'backend-sibling-answers.gs', 'backend-reminder-email.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
@@ -59,16 +60,17 @@ T('ตอนที่ยังไม่กรอก: แสดงเฉพาะ
   const { ctx } = mk(); ctx.ROWS = DATA;
   const rep = run(ctx, `remBuildReport_(ROWS, '${S}', 'worrapong.t@cmu.ac.th')`);
   const [a, b] = rep.pendingCourses;
-  assert.deepStrictEqual([a.code, a.labels, a.siblingGroups.map(g => [g.labels, g.parts])], ['128470', ['แล็บ 4'], [[['แล็บ 6', 'แล็บ 9'], ['ไม่มีสอบ']]]]);   // panom (แล็บ 5) ยังค้าง จึงไม่โผล่
-  assert.deepStrictEqual([b.code, b.labels, b.siblingGroups[0].labels], ['128798', ['แล็บ 803'], ['แล็บ 804', 'แล็บ 810']]);
+  assert.deepStrictEqual([a.code, a.labels, a.siblingGroups.map(g => [g.labels, g.parts])], ['128470', ['ตอน 4'], [[['ตอน 6', 'ตอน 9'], ['ไม่มีสอบ']]]]);   // panom (แล็บ 5) ยังค้าง จึงไม่โผล่
+  assert.deepStrictEqual([b.code, b.labels, b.siblingGroups[0].labels], ['128798', ['ตอน 803'], ['ตอน 804', 'ตอน 810']]);
   const none = run(ctx, `remBuildReport_(ROWS, '${S}', 'sirada@cmu.ac.th')`);
   assert.deepStrictEqual([none.pendingCourses[0].siblingGroups.length, none.doneCount], [0, 0]);
 });
 T('HTML: มี 3 กล่อง ปุ่มลิงก์ ข้อความ fallback วันครบกำหนด ติดต่อ และจัดด้วยตาราง align left', () => {
   const { ctx } = mk({ props: PROPS }); ctx.ROWS = DATA;
-  const html = run(ctx, `(function(){ var st = remSettings_(), rep = remBuildReport_(ROWS, '${S}', 'worrapong.t@cmu.ac.th'); return remRenderHtml_(rep, st, {name:'ผศ.ดร.วรพงศ์', nowText:'10/12/2026 13:00 น.'}); })()`);
-  ['ภาพรวมของท่าน', 'ตอนที่กรอกเรียบร้อยแล้ว (2 ตอน)', 'ตอนที่ยังไม่ได้กรอก (2 ตอน)', 'ตอนอื่นในวิชานี้ที่กรอกในระบบแล้ว', 'ไม่มีสอบ',
-   'หากถึงวันครบกำหนด (<b>11 ธันวาคม 2569</b>) แล้วยังไม่มีการกรอกข้อมูลในระบบ ระบบจะใช้ข้อมูลตามตอนอื่นในวิชานั้นที่ได้กรอกเสร็จไว้แล้ว',
+  const html = run(ctx, `(function(){ var plan = remPlan_(), st = remEffective_(remSettings_(), plan), rep = remBuildReport_(plan.rows, '${S}', 'worrapong.t@cmu.ac.th'); return remRenderHtml_(rep, st, remCtx_('worrapong.t@cmu.ac.th', plan, '10/12/2026 13:00 น.')); })()`);
+  ['ภาพรวมของท่าน', 'ตอนที่กรอกเรียบร้อยแล้ว (2 ตอน)', 'ตอนที่ยังไม่ได้กรอก (2 ตอน · ค้างมาแล้ว 9 วัน)', 'ตอนอื่นในวิชานี้ที่กรอกในระบบแล้ว', 'ไม่มีสอบ',
+   'หากถึงวันครบกำหนด (<b>12 ธันวาคม 2569 เวลา 23:59 น.</b>) แล้วยังไม่มีการกรอกข้อมูลในระบบ ระบบจะใช้ข้อมูลตามตอนอื่นในวิชานั้นที่ได้กรอกเสร็จไว้แล้ว',
+   'ค้างมาแล้ว 9 วัน (นับจากเปิดรอบ 01/12/2026)', 'เหลืออีก 2 วัน', 'ตอน 6, ตอน 9',
    'href="https://script.google.com/macros/s/TEST/exec"', 'เข้าสู่ระบบ e-EXAM', 'หากต้องการติดต่อกลับเรื่องการสอบ สามารถติดต่อได้ที่อีเมล <a href="mailto:atikant.s@cmu.ac.th"'].forEach(p => assert(html.includes(p), 'missing: ' + p));
   assert(!html.includes('<script>') && html.includes('&lt;script&gt;'), 'ต้อง escape ชื่อวิชา');
   assert(html.includes('role="presentation"') && html.includes('text-align:left') && html.includes('align="left"') && !/<(div|p)[^>]*float/.test(html));
@@ -94,7 +96,7 @@ T('ส่ง: ต้องตั้งลิงก์/วันครบกำ�
   const r1 = run(m.ctx, 'sendRemindersToAll({confirm:true})');
   assert.deepStrictEqual([r1.sent, r1.failed, m.mails.length], [8, 0, 8]);
   const w = m.mails.find(x => x.to === 'worrapong.t@cmu.ac.th');
-  assert(w.replyTo === 'atikant.s@cmu.ac.th' && w.htmlBody.includes('อาจารย์ <b>ผศ.ดร.วรพงศ์ ตระการศิรินนท์</b>') && w.body.includes('ติดต่อได้ที่ atikant.s@cmu.ac.th') && w.subject.includes('ค้าง 2 ตอน'));
+  assert(w.replyTo === 'atikant.s@cmu.ac.th' && w.htmlBody.includes('อาจารย์ <b>ผศ.ดร.วรพงศ์ ตระการศิรินนท์</b>') && w.body.includes('ติดต่อได้ที่ atikant.s@cmu.ac.th') && w.subject.includes('ค้างมา 9 วัน') && w.subject.includes('12 ธันวาคม 2569'));
   const r2 = run(m.ctx, 'sendRemindersToAll({confirm:true})'); assert.strictEqual(r2.sent, 0); assert.strictEqual(m.mails.length, 8);          // ส่งซ้ำไม่ได้
   assert.strictEqual(run(m.ctx, 'sendRemindersToAll({confirm:true, force:true})').sent, 8);
   assert.strictEqual(m.sheets.Audit_Log.cells[m.sheets.Audit_Log.last + ',4'], 'reminders_sent');
@@ -106,4 +108,33 @@ T('ส่ง: เฉพาะที่ค้าง / โควตาไม่พ
   const c = mk({ props: PROPS, failFor: 'sirada@cmu.ac.th' }); const rc = run(c.ctx, 'sendRemindersToAll({confirm:true})');
   assert.deepStrictEqual([rc.sent, rc.failed, rc.failedEmails], [7, 1, ['sirada@cmu.ac.th']]);
   assert.strictEqual(JSON.parse(c.props.REM_SENT_TODAY).emails.indexOf('sirada@cmu.ac.th'), -1);        // ส่งซ้ำได้ภายหลัง
+});
+
+T('วันครบกำหนดมาจากระบบ (Close_At) ไม่ใช่ค่าที่พิมพ์เอง: 00:00 = สิ้นสุดวันก่อนหน้า, เวลาอื่นใช้ตามนั้น, อ่านไม่ได้ใช้ค่าสำรอง', () => {
+  const info = (opts, id = S) => run(mk(opts).ctx, `remSessionInfo_('${id}')`);
+  assert.deepStrictEqual(info({}), { openIso: '2026-12-01', lastDayIso: '2026-12-12', lastTime: '23:59' });
+  assert.deepStrictEqual(info({ closeAt: '11/12/2026 17:30' }), { openIso: '2026-12-01', lastDayIso: '2026-12-11', lastTime: '17:30' });
+  assert.deepStrictEqual(info({ closeAt: '' }), { openIso: '2026-12-01', lastDayIso: '', lastTime: '' });
+  assert.deepStrictEqual(info({}, 'NOPE'), { openIso: '', lastDayIso: '', lastTime: '' });
+  const m = mk({ props: PROPS, closeAt: '' });                               // ไม่มี Close_At → ใช้ REM_DEADLINE_TEXT สำรอง
+  assert.strictEqual(run(m.ctx, "(function(){ var p = remPlan_(); return remEffective_(remSettings_(), p).deadlineText; })()"), '11 ธันวาคม 2569');
+  assert.strictEqual(run(mk({ props: PROPS }).ctx, "(function(){ var p = remPlan_(); return remEffective_(remSettings_(), p).deadlineText; })()"), '12 ธันวาคม 2569 เวลา 23:59 น.');
+});
+T('จำนวนวันค้าง / วันที่เหลือ: วันนี้ 10 ธ.ค., เปิดรอบ 1 ธ.ค., หมดวันที่ 12 ธ.ค.', () => {
+  const { ctx } = mk();
+  const plan = run(ctx, 'remPlan_()');
+  assert.deepStrictEqual([plan.pendingDays, plan.openText, plan.daysLeft, plan.deadlineText], [9, '01/12/2026', 2, '12 ธันวาคม 2569 เวลา 23:59 น.']);
+  const t = n => run(ctx, `remDaysLeftText_({daysLeft:${n}})`);
+  assert.deepStrictEqual([t(2), t(1), t(0), t(-1), run(ctx, 'remDaysLeftText_({daysLeft:null})')], ['เหลืออีก 2 วัน', 'เหลืออีก 1 วัน (พรุ่งนี้เป็นวันสุดท้าย)', 'วันนี้เป็นวันสุดท้าย', 'เลยกำหนดแล้ว', '']);
+  assert.strictEqual(run(ctx, "remDaysBetween_('2026-12-01','2026-12-10')"), 9); assert.strictEqual(run(ctx, "remDaysBetween_('2026-12-10','2026-12-01')"), 0);
+  assert.strictEqual(run(ctx, "remDaysText_({pendingDays:0})"), '');                                   // เพิ่งเปิดรอบวันนี้ ไม่แสดง
+  const late = run(mk({ closeAt: '10/12/2026 00:00' }).ctx, 'remPlan_().daysLeft'); assert.strictEqual(late, -1);   // สิ้นสุดวันที่ 9 → เลยมา 1 วัน
+});
+T('อาจารย์ที่ครบแล้วไม่เห็นข้อความค้างกี่วัน; ตอนวัน–เวลาตามตารางทะเบียนแสดงวันจริง (ถ้ามีแถวใน Schedules)', () => {
+  const { ctx } = mk({ props: PROPS }); ctx.ROWS = DATA;
+  const html = run(ctx, `(function(){ var plan = remPlan_(), st = remEffective_(remSettings_(), plan), rep = remBuildReport_(plan.rows, '${S}', 'wanpat@cmu.ac.th'); return remRenderHtml_(rep, st, remCtx_('wanpat@cmu.ac.th', plan, 'x')); })()`);
+  assert(!html.includes('ค้างมาแล้ว') && !html.includes('เหลืออีก'));
+  const parts = run(ctx, "remAnswerParts_({examMode:'central', date:'2027-01-21', start:'15:30', end:'18:30', scheduleSource:'registrar', fileMode:'later', materials:{}})");
+  assert.strictEqual(parts[1], '21/01/2027 15:30–18:30 (ตามตารางทะเบียน)');
+  assert.strictEqual(run(ctx, "remAnswerParts_({examMode:'central', date:'', fileMode:'', materials:{}})")[1], 'ยังไม่มีวัน–เวลาในระบบ');
 });

@@ -62,7 +62,7 @@ function remSettings_() {
 function setupReminderSettings() {
   var values = {
     REM_APP_URL: 'https://script.google.com/macros/s/ใส่-ID-ของเว็บแอป/exec',   // ลิงก์เว็บแอป e-EXAM ที่ deploy แล้ว
-    REM_DEADLINE_TEXT: '11 ธันวาคม 2569',                                       // ข้อความวันครบกำหนดที่จะพิมพ์ในอีเมล
+    // วันครบกำหนดอ่านจากระบบ (Exam_Sessions.Close_At) เอง ไม่ต้องตั้ง — REM_DEADLINE_TEXT ใช้เป็นค่าสำรองเท่านั้น
     REM_ROUND_NAME: 'กลางภาค 2/2569',
     REM_CONTACT_EMAIL: 'atikant.s@cmu.ac.th',
     REM_FROM_NAME: 'ระบบ e-EXAM คณะรัฐศาสตร์และรัฐประศาสนศาสตร์ มช.'
@@ -93,8 +93,9 @@ function remAnswerParts_(d) {
   var parts = [];
   parts.push(d.examMode === 'other' ? (d.examFormatOther || 'อื่น ๆ') : (REM_FORMAT_LABEL[d.examMode] || 'ยังไม่ได้ระบุรูปแบบ'));
   if (d.examMode === 'central') {
-    if (d.date) parts.push(remFmtDate_(d.date) + (d.start ? ' ' + d.start + (d.end ? '–' + d.end : '') : '') + (d.scheduleSource === 'custom' ? ' (เลือกเอง)' : ''));
-    else parts.push('ตามตารางสอบของสำนักทะเบียน');
+    if (d.date) parts.push(remFmtDate_(d.date) + (d.start ? ' ' + d.start + (d.end ? '–' + d.end : '') : '') +
+      (d.scheduleSource === 'custom' ? ' (เลือกเอง)' : d.scheduleSource === 'registrar' ? ' (ตามตารางทะเบียน)' : ''));
+    else parts.push('ยังไม่มีวัน–เวลาในระบบ');
   }
   if (d.examMode !== 'no_exam') {
     if (d.fileMode === 'self') parts.push('อาจารย์นำข้อสอบมาเอง');
@@ -170,10 +171,82 @@ function remBuildReport_(rows, sessionId, email) {
   return { email: me, total: mine.length, doneCount: done.length, pendingCount: pending.length, doneCourses: doneCourses, pendingCourses: pendingCourses };
 }
 
-function remSubject_(rep, st) {
+/** จำนวนวันระหว่างสองวันที่ yyyy-mm-dd (ไม่ติดลบ) */
+function remDaysBetween_(fromIso, toIso) {
+  var a = String(fromIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/), b = String(toIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!a || !b) return null;
+  var d = Math.round((Date.UTC(+b[1], +b[2] - 1, +b[3]) - Date.UTC(+a[1], +a[2] - 1, +a[3])) / 86400000);
+  return d < 0 ? 0 : d;
+}
+
+var REM_TH_MONTHS = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน', 'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'];
+
+/** รับ Date หรือ "dd/mm/yyyy HH:mm" → {iso:'yyyy-mm-dd', hhmm:'HH:mm'} (ว่างถ้าอ่านไม่ได้) */
+function remParseDateTime_(v) {
+  if (v === null || v === undefined || v === '') return { iso: '', hhmm: '' };
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    return isNaN(v.getTime()) ? { iso: '', hhmm: '' } : { iso: Utilities.formatDate(v, REM.TZ, 'yyyy-MM-dd'), hhmm: Utilities.formatDate(v, REM.TZ, 'HH:mm') };
+  }
+  var m = String(v).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[ T]+(\d{1,2}):(\d{2}))?/);
+  if (!m) { var iso = sibDate_(v); return { iso: iso, hhmm: '' }; }
+  return { iso: m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2), hhmm: m[4] !== undefined ? ('0' + m[4]).slice(-2) + ':' + m[5] : '' };
+}
+function remAddDays_(iso, n) {
+  var m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!m) return '';
+  var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n));
+  return d.getUTCFullYear() + '-' + ('0' + (d.getUTCMonth() + 1)).slice(-2) + '-' + ('0' + d.getUTCDate()).slice(-2);
+}
+/** "2026-12-12" → "12 ธันวาคม 2569" */
+function remThaiDate_(iso) {
+  var m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? (+m[3]) + ' ' + REM_TH_MONTHS[+m[2] - 1] + ' ' + (+m[1] + 543) : '';
+}
+
+/**
+ * วันเปิดรอบ/วันครบกำหนดกรอกข้อมูลจริงจากแถวรอบสอบในชีต Exam_Sessions (Open_At, Close_At) — ไม่พิมพ์เองในโค้ด
+ * Close_At เวลา 00:00 หมายถึงสิ้นสุดวันก่อนหน้า (เช่น 13/12/2026 00:00 = สิ้นสุดวันที่ 12 ธ.ค. เวลา 23:59)
+ * @return {{openIso:string, lastDayIso:string, lastTime:string}}
+ */
+function remSessionInfo_(sessionId) {
+  var out = { openIso: '', lastDayIso: '', lastTime: '' };
+  var sh = eexamDb_().getSheetByName('Exam_Sessions');
+  if (!sh || sh.getLastRow() < 2) return out;
+  var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], c = {};
+  head.forEach(function (h, i) { c[String(h)] = i; });
+  if (c.Session_ID === undefined) return out;
+  var rows = sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues();
+  for (var i = 0; i < rows.length; i++) {
+    if (sibStr_(rows[i][c.Session_ID]) !== sibStr_(sessionId)) continue;
+    out.openIso = c.Open_At !== undefined ? remParseDateTime_(rows[i][c.Open_At]).iso : '';
+    var close = c.Close_At !== undefined ? remParseDateTime_(rows[i][c.Close_At]) : { iso: '', hhmm: '' };
+    if (close.iso) {
+      var midnight = close.hhmm === '' || close.hhmm === '00:00';
+      out.lastDayIso = midnight ? remAddDays_(close.iso, -1) : close.iso;
+      out.lastTime = midnight ? '23:59' : close.hhmm;
+    }
+    break;
+  }
+  return out;
+}
+
+/** ข้อความ "ค้างมาแล้ว N วัน" — ว่างถ้ายังไม่ถึงวันแรก/ไม่มีข้อมูล */
+function remDaysText_(ctx) {
+  return ctx && ctx.pendingDays > 0 ? 'ค้างมาแล้ว ' + ctx.pendingDays + ' วัน' + (ctx.openText ? ' (นับจากเปิดรอบ ' + ctx.openText + ')' : '') : '';
+}
+/** ข้อความวันที่เหลือถึงวันครบกำหนดจริง (ว่างถ้าไม่มีข้อมูล) */
+function remDaysLeftText_(ctx) {
+  if (!ctx || ctx.daysLeft === null || ctx.daysLeft === undefined) return '';
+  if (ctx.daysLeft < 0) return 'เลยกำหนดแล้ว';
+  if (ctx.daysLeft === 0) return 'วันนี้เป็นวันสุดท้าย';
+  if (ctx.daysLeft === 1) return 'เหลืออีก 1 วัน (พรุ่งนี้เป็นวันสุดท้าย)';
+  return 'เหลืออีก ' + ctx.daysLeft + ' วัน';
+}
+
+function remSubject_(rep, st, ctx) {
   var round = st.roundName ? ' ' + st.roundName : '';
   return rep.pendingCount > 0
-    ? '[e-EXAM] สรุปข้อมูลสอบ' + round + ': ท่านยังค้าง ' + rep.pendingCount + ' ตอน' + (st.deadlineText ? ' (ครบกำหนด ' + st.deadlineText + ')' : '')
+    ? '[e-EXAM] สรุปข้อมูลสอบ' + round + ': ท่านยังค้าง ' + rep.pendingCount + ' ตอน' + (ctx && ctx.pendingDays > 0 ? ' (ค้างมา ' + ctx.pendingDays + ' วัน' : ' (') +
+        (st.deadlineText ? (ctx && ctx.pendingDays > 0 ? ', ' : '') + 'ครบกำหนด ' + st.deadlineText : '') + ')'
     : '[e-EXAM] สรุปข้อมูลสอบ' + round + ': ท่านกรอกครบทุกตอนแล้ว';
 }
 
@@ -206,6 +279,8 @@ function remRenderHtml_(rep, st, ctx) {
     '<div style="font-size:15px;">ท่านรับผิดชอบทั้งหมด <b>' + rep.total + '</b> ตอน</div>' +
     (rep.pendingCount > 0
       ? '<div style="margin-top:4px;"><span style="font-size:30px;font-weight:bold;color:#b25a00;">' + rep.pendingCount + '</span> <span style="font-size:15px;">ตอน <b>ยังค้าง</b> ไม่ได้กรอก</span></div>'
+      + (remDaysText_(ctx) ? '<div style="margin-top:6px;font-size:14px;color:#b25a00;">' + remEsc_(remDaysText_(ctx)) + '</div>' : '')
+      + (remDaysLeftText_(ctx) ? '<div style="margin-top:2px;font-size:14px;color:#b25a00;">' + remEsc_(remDaysLeftText_(ctx)) + (deadline ? ' · ครบกำหนด <b>' + deadline + '</b>' : '') + '</div>' : '')
       : '<div style="margin-top:4px;color:#16866b;font-weight:bold;">กรอกครบทุกตอนแล้ว ขอบคุณครับ/ค่ะ</div>'));
 
   var box2 = remBox_('#16866b', '#f1fbf6', 'ตอนที่กรอกเรียบร้อยแล้ว (' + rep.doneCount + ' ตอน)',
@@ -214,7 +289,7 @@ function remRenderHtml_(rep, st, ctx) {
         remCoursesHtml_(rep.doneCourses, function (c) { return c.groups.map(function (g) { return remGroupLineHtml_(g); }).join(''); })
       : '<div style="color:#4b556b;">ยังไม่มีตอนที่กรอกเสร็จ</div>');
 
-  var box3 = remBox_('#d64c69', '#fff4f6', 'ตอนที่ยังไม่ได้กรอก (' + rep.pendingCount + ' ตอน)',
+  var box3 = remBox_('#d64c69', '#fff4f6', 'ตอนที่ยังไม่ได้กรอก (' + rep.pendingCount + ' ตอน' + (rep.pendingCount > 0 && ctx.pendingDays > 0 ? ' · ค้างมาแล้ว ' + ctx.pendingDays + ' วัน' : '') + ')',
     rep.pendingCourses.length
       ? remCoursesHtml_(rep.pendingCourses, function (c) {
           var sib = c.siblingGroups.length
@@ -259,6 +334,8 @@ function remRenderText_(rep, st, ctx) {
   L.push('สรุปข้อมูลการสอบ' + (st.roundName ? ' ' + st.roundName : '') + (st.deadlineText ? ' (ครบกำหนด ' + st.deadlineText + ')' : ''));
   L.push('');
   L.push('ท่านรับผิดชอบทั้งหมด ' + rep.total + ' ตอน — ยังค้าง ' + rep.pendingCount + ' ตอน');
+  if (rep.pendingCount > 0 && remDaysText_(ctx)) L.push(remDaysText_(ctx));
+  if (rep.pendingCount > 0 && remDaysLeftText_(ctx)) L.push(remDaysLeftText_(ctx) + (st.deadlineText ? ' · ครบกำหนด ' + st.deadlineText : ''));
   L.push('');
   L.push('[ตอนที่กรอกเรียบร้อยแล้ว: ' + rep.doneCount + ' ตอน]  (ข้อมูลที่ระบบเห็น ณ ' + (ctx.nowText || '') + ')');
   rep.doneCourses.forEach(function (c) {
@@ -302,47 +379,63 @@ function remRecipients_(rows, sessionId) {
 }
 
 function remPlan_() {
+  SIB_SCHED_ = null;
   var session = getActiveSession_();
   if (!session) throw new Error('ไม่มีรอบสอบที่เปิดใช้งาน');
   var rows = sibReadRows_();
   var emails = remRecipients_(rows, session.sessionId);
+  var info = remSessionInfo_(session.sessionId), todayIso = Utilities.formatDate(new Date(), REM.TZ, 'yyyy-MM-dd');
   return { session: session, rows: rows, emails: emails,
+           openText: remFmtDate_(info.openIso), pendingDays: info.openIso ? remDaysBetween_(info.openIso, todayIso) : null,
+           deadlineText: info.lastDayIso ? remThaiDate_(info.lastDayIso) + ' เวลา ' + info.lastTime + ' น.' : '',
+           daysLeft: info.lastDayIso && remDaysBetween_(todayIso, info.lastDayIso) !== null
+             ? (todayIso > info.lastDayIso ? -remDaysBetween_(info.lastDayIso, todayIso) : remDaysBetween_(todayIso, info.lastDayIso)) : null,
            reports: emails.map(function (e) { return remBuildReport_(rows, session.sessionId, e); }) };
+}
+
+/** ตั้งค่าที่ใช้จริง: วันครบกำหนดมาจากระบบ (Exam_Sessions.Close_At) ถ้าอ่านไม่ได้จึงใช้ REM_DEADLINE_TEXT สำรอง */
+function remEffective_(st, plan) {
+  var o = {}; Object.keys(st).forEach(function (k) { o[k] = st[k]; });
+  if (plan.deadlineText) o.deadlineText = plan.deadlineText;
+  return o;
+}
+function remCtx_(to, plan, nowText) {
+  return { name: remDisplayName_(to), nowText: nowText, pendingDays: plan.pendingDays, openText: plan.openText, daysLeft: plan.daysLeft };
 }
 
 function remAssertReady_(st, forSend) {
   if (!st.appUrl || /ใส่-ID/.test(st.appUrl)) throw new Error('ยังไม่ได้ตั้งลิงก์เว็บ: แก้ค่าใน setupReminderSettings() แล้วรัน (REM_APP_URL)');
-  if (forSend && !st.deadlineText) throw new Error('ยังไม่ได้ตั้งวันครบกำหนด (REM_DEADLINE_TEXT)');
+  if (forSend && !st.deadlineText) throw new Error('ไม่พบวันครบกำหนด: ตรวจ Close_At ของรอบในชีต Exam_Sessions หรือตั้ง REM_DEADLINE_TEXT สำรอง');
 }
 
-function remSendOne_(to, rep, st, nowText) {
-  var ctx = { name: remDisplayName_(to), nowText: nowText };
+function remSendOne_(to, rep, st, nowText, plan) {
+  var ctx = remCtx_(to, plan, nowText);
   var opts = { htmlBody: remRenderHtml_(rep, st, ctx), name: st.fromName, replyTo: st.contactEmail };
-  var subject = remSubject_(rep, st), text = remRenderText_(rep, st, ctx);
+  var subject = remSubject_(rep, st, ctx), text = remRenderText_(rep, st, ctx);
   if (st.fromAddress) GmailApp.sendEmail(to, subject, text, { htmlBody: opts.htmlBody, name: opts.name, replyTo: opts.replyTo, from: st.fromAddress });
   else MailApp.sendEmail({ to: to, subject: subject, body: text, htmlBody: opts.htmlBody, name: opts.name, replyTo: opts.replyTo });
 }
 
 /** ดูแผน ไม่ส่งอะไร */
 function previewReminders() {
-  var st = remSettings_(), plan = remPlan_();
+  var plan = remPlan_(), st = remEffective_(remSettings_(), plan);
   var pend = plan.reports.filter(function (r) { return r.pendingCount > 0; }).length;
   var msg = 'รอบ ' + plan.session.sessionId + ' · ผู้รับ ' + plan.emails.length + ' คน (ค้าง ' + pend + ' คน, ครบแล้ว ' + (plan.emails.length - pend) +
             ' คน) · โควตาอีเมลที่เหลือวันนี้ ' + MailApp.getRemainingDailyQuota() +
-            ' · ลิงก์เว็บ: ' + (st.appUrl || 'ยังไม่ตั้ง') + ' · ครบกำหนด: ' + (st.deadlineText || 'ยังไม่ตั้ง');
+            ' · ลิงก์เว็บ: ' + (st.appUrl || 'ยังไม่ตั้ง') + ' · ครบกำหนด (จากระบบ): ' + (st.deadlineText || 'ไม่พบ') + ' · ค้างมาแล้ว ' + plan.pendingDays + ' วัน (เปิดรอบ ' + plan.openText + ')';
   console.log(msg);
   return msg;
 }
 
 /** ส่งตัวอย่างของอาจารย์หนึ่งคน (REM_TEST_AS) ให้ผู้รันสคริปต์เองเท่านั้น */
 function sendReminderTestToMe() {
-  var st = remSettings_(); remAssertReady_(st, false);
-  var plan = remPlan_(), asEmail = sibLower_(st.testAs);
+  var plan = remPlan_(), st = remEffective_(remSettings_(), plan); remAssertReady_(st, false);
+  var asEmail = sibLower_(st.testAs);
   if (!asEmail || plan.emails.indexOf(asEmail) < 0) throw new Error('ตั้ง REM_TEST_AS เป็นอีเมลอาจารย์ที่มีตอนในรอบนี้ก่อน');
   var me = Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail();
   var rep = remBuildReport_(plan.rows, plan.session.sessionId, asEmail);
-  var ctx = { name: remDisplayName_(asEmail), nowText: remNowText_() };
-  MailApp.sendEmail({ to: me, subject: '[ทดสอบ] ' + remSubject_(rep, st), body: remRenderText_(rep, st, ctx), htmlBody: remRenderHtml_(rep, st, ctx), name: st.fromName, replyTo: st.contactEmail });
+  var ctx = remCtx_(asEmail, plan, remNowText_());
+  MailApp.sendEmail({ to: me, subject: '[ทดสอบ] ' + remSubject_(rep, st, ctx), body: remRenderText_(rep, st, ctx), htmlBody: remRenderHtml_(rep, st, ctx), name: st.fromName, replyTo: st.contactEmail });
   console.log('ส่งตัวอย่างให้ตัวเองแล้ว (อีเมลของอาจารย์ที่ใช้จำลองไม่ได้รับอะไร)');
 }
 
@@ -352,8 +445,7 @@ function sendReminderTestToMe() {
  */
 function sendRemindersToAll(opts) {
   opts = opts || {};
-  var st = remSettings_(); remAssertReady_(st, true);
-  var plan = remPlan_();
+  var plan = remPlan_(), st = remEffective_(remSettings_(), plan); remAssertReady_(st, true);
   var targets = plan.reports.filter(function (r) { return !opts.onlyPending || r.pendingCount > 0; });
 
   var today = Utilities.formatDate(new Date(), REM.TZ, 'yyyyMMdd'), props = PropertiesService.getScriptProperties();
@@ -379,7 +471,7 @@ function sendRemindersToAll(opts) {
   var nowText = remNowText_(), sent = 0, failed = [];
   todo.forEach(function (rep) {
     try {
-      remSendOne_(rep.email, rep, st, nowText);
+      remSendOne_(rep.email, rep, st, nowText, plan);
       sent++; log.emails.push(rep.email); props.setProperty(REM.SENT_PROP, JSON.stringify(log));   // บันทึกทีละคน กันส่งซ้ำถ้าสคริปต์ค้างกลางทาง
     } catch (e) { failed.push(rep.email); console.error('ส่งไม่สำเร็จ: ' + e.message); }
     Utilities.sleep(REM.PAUSE_MS);

@@ -3416,6 +3416,8 @@ var L = {
   sibFiles:           { th:'รูปแบบการส่งไฟล์', en:'How the exam file is provided' },
   sibOther:           { th:'รายละเอียดอื่น ๆ', en:'Other details' },
   sibRegistrarSlot:   { th:'ตามตารางสอบของสำนักทะเบียน', en:'Per the registrar\'s exam timetable' },
+  sibRegistrarTag:    { th:'ตามตารางทะเบียน', en:'registrar timetable' },
+  sibNoSlot:          { th:'ยังไม่มีวัน–เวลาในระบบ', en:'No date/time in the system yet' },
   sibCustomSlot:      { th:'เลือกเอง', en:'chosen by the instructor' },
   sibFilesUploaded:   { th:'อัปโหลดไฟล์แล้ว {n} ไฟล์', en:'{n} file(s) uploaded' },
   sibNoFiles:         { th:'ยังไม่ได้ระบุ', en:'Not specified' },
@@ -4229,9 +4231,10 @@ function siblingFormatLabel_(it) {
 }
 function siblingDateTimeLabel_(it) {
   if (it.examMode !== 'central') return '';
-  if (!it.date) return tr('sibRegistrarSlot');
+  if (!it.date) return tr('sibNoSlot');
   var time = it.start ? ' ' + it.start + (it.end ? '–' + it.end : '') : '';
-  return fmtDateIntl_(it.date) + time + (it.scheduleSource === 'custom' ? ' (' + tr('sibCustomSlot') + ')' : '');
+  var tag = it.scheduleSource === 'custom' ? tr('sibCustomSlot') : it.scheduleSource === 'registrar' ? tr('sibRegistrarTag') : '';
+  return fmtDateIntl_(it.date) + time + (tag ? ' (' + tag + ')' : '');
 }
 function siblingFilesLabel_(it) {
   if (it.examMode === 'no_exam') return '';

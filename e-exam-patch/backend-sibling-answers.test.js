@@ -28,8 +28,8 @@ const DATA = [
   { Section_Key: '400|1', Session_ID: 'S1', Course_Code: '400', Sec: '1', Lab: '0', Status: 'confirmed', Responsible_Email: 'zed@x.ac.th' },    // ไม่ใช่ของฉัน
   { Section_Key: '400|2', Session_ID: 'S1', Course_Code: '400', Sec: '2', Lab: '0', Status: 'submitted', Responsible_Email: 'zed2@x.ac.th', Exam_Mode: 'online' },
 ];
-function ctxWith(rows, head = HEAD) {
-  const sheets = { Exam_Responses: new Sheet([head, ...rows.map(r => head.map(h => r[h] ?? ''))]) };
+function ctxWith(rows, head = HEAD, extra = {}) {
+  const sheets = Object.assign({ Exam_Responses: new Sheet([head, ...rows.map(r => head.map(h => r[h] ?? ''))]) }, extra);
   const ctx = { console, SpreadsheetApp: { getActive: () => ({ getSheetByName: n => sheets[n] || null }) } };
   vm.createContext(ctx);
   for (const f of ['backend-student-list.gs', 'backend-sibling-answers.gs']) vm.runInContext(fs.readFileSync(path.join(__dirname, f), 'utf8'), ctx);
@@ -42,7 +42,7 @@ const run = (c, code) => vm.runInContext(code, c);
 T('แสดงเฉพาะตอนอื่นที่ส่งแล้วของวิชาเดียวกัน ในรอบเดียวกัน เฉพาะตอนของฉันที่ยังไม่ตอบ', () => {
   const m = run(ctxWith(DATA), "listSiblingAnswers('me@x.ac.th')");
   assert.deepStrictEqual(Object.keys(m), ['100|1']);                                   // 200|1 ตอบแล้ว, 300|1 ไม่มีคนตอบ, 400|* ไม่ใช่ของฉัน
-  assert.deepStrictEqual(m['100|1'].map(x => x.label), ['ตอน 2', 'ตอน 3', 'แล็บ 802']);   // ตอน 4 (ร่าง) และรอบ S0 ไม่โผล่
+  assert.deepStrictEqual(m['100|1'].map(x => x.label), ['ตอน 2', 'ตอน 3', 'ตอน 802']);   // ตอน 4 (ร่าง) และรอบ S0 ไม่โผล่
 });
 T('DTO: เลือกวันเอง / ไม่มีสอบ / อื่น ๆ + แชร์ไฟล์', () => {
   const [a, b, c] = run(ctxWith(DATA), "listSiblingAnswers('me@x.ac.th')")['100|1'];
@@ -77,4 +77,20 @@ T('sibDate_/sibTime_: Date, dd/mm/yyyy, ISO, ค่าแปลก', () => {
   assert.strictEqual(run(c, "sibDate_('5/1/2027')"), '2027-01-05'); assert.strictEqual(run(c, "sibDate_('2027-01-05T00:00:00Z')"), '2027-01-05');
   assert.strictEqual(run(c, "sibDate_(new Date(2027,0,5))"), '2027-01-05'); assert.strictEqual(run(c, "sibDate_('พรุ่งนี้')"), '');
   assert.strictEqual(run(c, "sibTime_('9:05:00')"), '09:05'); assert.strictEqual(run(c, "sibTime_('')"), '');
+});
+
+T('ป้ายตอนเรียกว่า "ตอน" เสมอ: ตอนปกติ / เฉพาะเลขแล็บ / มีทั้งสองเลข', () => {
+  const c = ctxWith(DATA);
+  assert.strictEqual(run(c, "sibLabel_({Sec:'2',Lab:'0'})"), 'ตอน 2'); assert.strictEqual(run(c, "sibLabel_({Sec:'0',Lab:'803'})"), 'ตอน 803');
+  assert.strictEqual(run(c, "sibLabel_({Sec:'001',Lab:'002'})"), 'ตอน 1-2'); assert.strictEqual(run(c, "sibLabel_({Sec:'000',Lab:'004'})"), 'ตอน 4');
+});
+T('สอบในตารางแต่ไม่ได้เลือกวันเอง: ใช้วัน–เวลาจริงจากชีต Schedules (ไม่ใช่ข้อความกลาง ๆ) และไม่มีแถว = ว่าง', () => {
+  const rows = [
+    { Section_Key: 'K0', Session_ID: 'S1', Course_Code: '500', Sec: '1', Lab: '0', Status: 'confirmed', Responsible_Email: 'me@x.ac.th' },
+    { Section_Key: 'K1', Session_ID: 'S1', Course_Code: '500', Sec: '2', Lab: '0', Status: 'submitted', Responsible_Email: 'a@x', Exam_Mode: 'central', Schedule_Confirmed: 'ตามตารางทะเบียน' },
+    { Section_Key: 'K2', Session_ID: 'S1', Course_Code: '500', Sec: '3', Lab: '0', Status: 'submitted', Responsible_Email: 'b@x', Exam_Mode: 'central', Schedule_Confirmed: 'ตามตารางทะเบียน' }];
+  const sched = new Sheet([['Id', 'Session_ID', 'Section_Key', 'Exam_Date', 'Start_Time', 'End_Time', 'Status'], ['1', 'S1', 'K1', '21/01/2027', '15:30', '18:30', 'confirmed_by_registrar']]);
+  const [a, b] = run(ctxWith(rows, HEAD, { Schedules: sched }), "listSiblingAnswers('me@x.ac.th')")['K0'];
+  assert.deepStrictEqual([a.date, a.start, a.end, a.scheduleSource], ['2027-01-21', '15:30', '18:30', 'registrar']);
+  assert.deepStrictEqual([b.date, b.start, b.scheduleSource], ['', '', 'registrar']);
 });

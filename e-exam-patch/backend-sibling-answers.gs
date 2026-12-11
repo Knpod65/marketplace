@@ -34,9 +34,29 @@ function sibIsMine_(row, myEmail) {
   return sibLower_(row.Responsible_Email) === myEmail;
 }
 
-/** วัน–เวลาสอบ "ตามตารางทางการ" ของตอนที่ผู้สอนเลือกสอบในตาราง (ADAPT: อ่านจากตารางสอบ/ข้อมูลนำเข้าเดิม) */
+/**
+ * วัน–เวลาสอบ "ตามตารางทางการ" ของตอน — อ่านจากชีต Schedules (Section_Key, Exam_Date, Start_Time, End_Time)
+ * ใช้เมื่อผู้สอนเลือก "สอบในตาราง" และไม่ได้เลือกวัน/เวลาเอง ถ้าไม่มีแถวของตอนนั้น คืนค่าว่าง (อีเมล/หน้าเว็บจะบอกว่า "ยังไม่มีวัน–เวลาในระบบ")
+ * เก็บแผนที่ไว้ต่อหนึ่งการเรียก (รีเซ็ตที่จุดเข้า listSiblingAnswers / remPlan_)
+ */
+var SIB_SCHED_ = null;
+function sibScheduleMap_() {
+  if (SIB_SCHED_) return SIB_SCHED_;
+  var map = {}, sh = eexamDb_().getSheetByName('Schedules');
+  if (sh && sh.getLastRow() > 1) {
+    var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], c = {};
+    head.forEach(function (h, i) { c[String(h)] = i; });
+    if (c.Section_Key !== undefined && c.Exam_Date !== undefined && c.Start_Time !== undefined && c.End_Time !== undefined) {
+      sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues().forEach(function (r) {
+        map[sibStr_(r[c.Section_Key])] = { date: r[c.Exam_Date], start: r[c.Start_Time], end: r[c.End_Time] };   // แถวหลังสุดชนะ
+      });
+    }
+  }
+  SIB_SCHED_ = map;
+  return map;
+}
 function sibOfficialSlot_(row) {
-  return { date: '', start: '', end: '' };
+  return sibScheduleMap_()[sibStr_(row.Section_Key)] || { date: '', start: '', end: '' };
 }
 
 /** อุปกรณ์เสริมของตอน (ADAPT: ถ้าระบบเก็บเป็น JSON ของตัวช่วยกรอก ให้แปลงจากนั้น) */
@@ -90,10 +110,15 @@ function sibTime_(v) {
   return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
 }
 
-/** ป้ายตอน: ตอนปกติ "ตอน 2", ตอนแล็บ "แล็บ 802" */
+/**
+ * ป้ายตอน — เรียกว่า "ตอน" เสมอ (ตรงกับหน้าเว็บ)
+ *   ตอนปกติ → "ตอน 2" · วิชาที่มีเฉพาะเลขแล็บ (Sec = 0 เช่น สหกิจ/ค้นคว้าอิสระ) → "ตอน 803" · มีทั้งสองเลข → "ตอน 1-2"
+ */
 function sibLabel_(row) {
   var sec = sibNum_(row.Sec), lab = sibNum_(row.Lab);
-  return lab !== '0' ? 'แล็บ ' + lab : 'ตอน ' + sec;
+  if (lab === '0') return 'ตอน ' + sec;
+  if (sec === '0') return 'ตอน ' + lab;
+  return 'ตอน ' + sec + '-' + lab;
 }
 
 /** แปลงแถวคำตอบเป็น DTO ที่ส่งให้หน้าบ้าน — เลือกเฉพาะฟิลด์ที่หน้าจอใช้ */
@@ -179,6 +204,7 @@ function sibReadRows_() {
 
 /** @return {Object<string, Object[]>} sectionKey ของตอนที่ฉันยังไม่ตอบ → คำตอบของตอนอื่นในวิชาเดียวกัน */
 function listSiblingAnswers(token) {
+  SIB_SCHED_ = null;
   var user = requireUser_(token);
   var session = getActiveSession_();
   if (!session) return {};
