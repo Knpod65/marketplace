@@ -14,8 +14,10 @@
  * กติกาการเติม (ปลอดภัยไว้ก่อน — ไม่แน่ใจจะ "ข้าม" และรายงาน ไม่เดา)
  *   - เฉพาะตอนของรอบที่เปิดอยู่ที่ยังไม่ส่ง และวิชานั้นมีตอนอื่นที่ส่งแล้วอย่างน้อยหนึ่งตอน
  *   - ถ้าตอนอื่นตอบไม่เหมือนกัน ใช้คำตอบที่มีมากที่สุด; ถ้าเสมอกัน ข้าม
- *   - ข้ามเมื่อตอนอื่นเลือก "ใช้ข้อสอบร่วมกับตอน…" (อ้างตอนเฉพาะ คัดลอกไม่ได้), หรือสอบในตารางตามทะเบียนแต่ตอนนี้ไม่มีวัน–เวลาในชีต Schedules
- *   - ข้ามเมื่อตอนนี้มีวันสอบในตารางทะเบียนแล้ว แต่ตอนอื่นตอบว่าไม่ใช่ "สอบในตาราง" (เช่น ตอนออนไลน์ → ไม่เติมให้ตอนที่สอบในตารางจริง)
+ *   - ถ้าคำตอบเต็มเสมอกัน หรือตอนอื่นเลือก "ใช้ข้อสอบร่วมกับตอน…" → ตัดสินจาก "การจัดสอบ" (รูปแบบ+วัน–เวลา) อย่างเดียว ถ้าตรงกัน เติมเฉพาะการจัดสอบ และ File_Mode = later
+ *   - ตกลงไม่ได้ หรือตอนนี้มีวันสอบทะเบียนแต่ตอนอื่นไม่ได้สอบในตาราง (เช่น ตอนออนไลน์) → ใช้ตารางสอบทะเบียนของตอนนี้ (ตามตารางทะเบียน, ไฟล์ = later)
+ *   - ไม่มีตอนไหนในวิชาตอบเลย และไม่มีวันสอบในตารางทะเบียน → ไม่จัดสอบ (no_exam)
+ *   - ข้ามเมื่อสอบในตารางตามทะเบียนแต่ตอนนี้ไม่มีวัน–เวลาในชีต Schedules, หรือคำตอบเสมอกันโดยไม่มีวันทะเบียน (ต้องตัดสินใจเอง)
  *   - คัดลอกเฉพาะคำตอบ ไม่คัดลอกไฟล์ข้อสอบ ผู้รับผิดชอบ หรือบันทึกเกี่ยวกับนักศึกษา
  *   - ทำเครื่องหมายแถวที่เติม: Status = submitted, Reviewed_By = system:auto-fill-from-siblings, Review_Reason = AUTO_FILL ... (คอลัมน์ Review_* ว่างทุกแถวในข้อมูลจริง)
  *   - สำรองแถวเดิมทั้งแถวไว้ในชีต AutoFillBackup_<เวลา> ก่อนแก้ และบันทึก Audit_Log
@@ -32,6 +34,8 @@ var AF = {
          'Special_Instructions', 'File_Mode', 'Shared_With_Sections', 'Exam_Question_Type', 'Answer_Sheets_Needed', 'Spare_Percent'],
   REQUIRED: ['Section_Key', 'Session_ID', 'Course_Code', 'Sec', 'Lab', 'Status', 'Exam_Mode', 'Schedule_Confirmed', 'File_Mode', 'Submitted_At',
              'Updated_At', 'Reviewed_By', 'Reviewed_At', 'Review_Reason'],
+  // คอลัมน์ "การจัดสอบ" (ไม่รวมไฟล์/วัสดุ) ใช้ตัดสินเมื่อคำตอบเต็มเสมอกันหรือตอนอื่นใช้ไฟล์ร่วม
+  ARR: ['Exam_Mode', 'Exam_Format', 'Schedule_Confirmed', 'Requested_Exam_Date', 'Requested_Start_Time', 'Requested_End_Time', 'Schedule_Change_Reason'],
   MARK_BY: 'system:auto-fill-from-siblings',
   BACKUP_PREFIX: 'AutoFillBackup_',
   TZ: 'Asia/Bangkok'
@@ -40,6 +44,8 @@ var AF = {
 /* =====================================================================
  * ฟังก์ชันล้วน
  * ===================================================================== */
+
+function afArrSignature_(row) { return JSON.stringify(AF.ARR.map(function (k) { return sibStr_(row[k]); })); }
 
 /** ลายเซ็นของคำตอบ (ใช้จัดกลุ่มคำตอบที่เหมือนกัน) — ไม่รวมวัน–เวลาที่ส่ง/ผู้ตอบ */
 function afSignature_(row) {
@@ -59,36 +65,55 @@ function afPlan_(rows, sessionId, schedMap) {
   inSession.forEach(function (r) {
     if (sibStr_(r.Status) === SIB.DONE_STATUS) (doneByCourse[sibStr_(r.Course_Code)] = doneByCourse[sibStr_(r.Course_Code)] || []).push(r);
   });
+  function group(rowsIn, sigFn) {
+    var groups = {}, order = [];
+    rowsIn.forEach(function (d) {
+      var sig = sigFn(d);
+      if (!groups[sig]) { groups[sig] = { rows: [], sample: d }; order.push(sig); }
+      groups[sig].rows.push(d);
+    });
+    var max = Math.max.apply(null, order.map(function (x) { return groups[x].rows.length; }));
+    var top = order.filter(function (x) { return groups[x].rows.length === max; });
+    return { groups: groups, order: order, top: top.length === 1 ? groups[top[0]] : null };
+  }
   var fills = [], skipped = [];
   inSession.forEach(function (r) {
     if (sibStr_(r.Status) === SIB.DONE_STATUS) return;
     var done = doneByCourse[sibStr_(r.Course_Code)] || [];
     var info = { sectionKey: sibStr_(r.Section_Key), label: sibLabel_(r), course: sibStr_(r.Course_Code) };
-    if (!done.length) { skipped.push(Object.assign({ reason: 'ไม่มีตอนอื่นในวิชานี้ที่กรอกแล้ว' }, info)); return; }
+    var official = schedMap[info.sectionKey], hasOfficial = !!(official && sibDate_(official.date));
 
-    var groups = {}, order = [];
-    done.forEach(function (d) {
-      var sig = afSignature_(d);
-      if (!groups[sig]) { groups[sig] = { rows: [], sample: d }; order.push(sig); }
-      groups[sig].rows.push(d);
-    });
-    var max = Math.max.apply(null, order.map(function (s) { return groups[s].rows.length; }));
-    var top = order.filter(function (s) { return groups[s].rows.length === max; });
-    if (top.length > 1) { skipped.push(Object.assign({ reason: 'ตอนอื่นตอบไม่เหมือนกันและจำนวนเท่ากัน (ต้องตัดสินใจเอง)' }, info)); return; }
-    var src = groups[top[0]].sample;
-
-    var official = schedMap[sibStr_(r.Section_Key)];
-    if (official && sibDate_(official.date) && sibStr_(src.Exam_Mode) !== 'central') {      // ตอนนี้มีวันสอบในตารางทะเบียนแล้ว แต่ตอนอื่นตอบว่าไม่ใช่สอบในตาราง (เช่น ตอนออนไลน์)
-      skipped.push(Object.assign({ reason: 'ตอนนี้อยู่ในตารางสอบทะเบียน แต่ตอนอื่นตอบว่าไม่ใช่สอบในตาราง (ต้องตัดสินใจเอง)' }, info)); return;
+    // ตกลงไม่ได้จากตอนอื่น → ใช้ตารางสอบทะเบียนถ้าตอนนี้มีวัน–เวลา; ถ้าไม่มีตอนไหนในวิชาตอบเลยและไม่มีวันทะเบียน = ไม่จัดสอบ; นอกนั้นข้าม
+    function fallback(reason) {
+      if (hasOfficial) {
+        var iso = sibDate_(official.date);
+        fills.push(Object.assign({ kind: 'registrar', from: [], groupSize: 0, groupsTotal: 0, reasonText: 'AUTO_FILL ตามตารางสอบทะเบียน (' + reason + ')',
+          values: { Exam_Mode: 'central', Exam_Format: 'central', Schedule_Confirmed: 'ตามตารางทะเบียน', Requested_Exam_Date: iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4),
+                    Requested_Start_Time: sibTime_(official.start), Requested_End_Time: sibTime_(official.end), File_Mode: 'later' } }, info));
+      } else if (!done.length) {
+        fills.push(Object.assign({ kind: 'no_exam', from: [], groupSize: 0, groupsTotal: 0, reasonText: 'AUTO_FILL ไม่มีคำตอบและไม่มีวันสอบในตารางทะเบียน → ไม่จัดสอบ',
+          values: { Exam_Mode: 'no_exam', Exam_Format: 'no_exam' } }, info));
+      } else skipped.push(Object.assign({ reason: reason }, info));
     }
-    if (sibStr_(src.File_Mode) === 'shared') { skipped.push(Object.assign({ reason: 'ตอนอื่นเลือกใช้ข้อสอบร่วมกับตอนเฉพาะ คัดลอกไม่ได้' }, info)); return; }
-    if (sibStr_(src.Exam_Mode) === 'central' && sibStr_(src.Schedule_Confirmed) !== 'เลือกวัน/เวลาเอง') {
-      var sc = schedMap[sibStr_(r.Section_Key)];
-      if (!sc || !sibDate_(sc.date)) { skipped.push(Object.assign({ reason: 'สอบในตารางทะเบียนแต่ตอนนี้ไม่มีวัน–เวลาในชีต Schedules' }, info)); return; }
+
+    if (!done.length) { fallback('ไม่มีตอนอื่นในวิชานี้ที่กรอกแล้ว'); return; }
+
+    var full = group(done, afSignature_), src = full.top ? full.top.sample : null, arrMode = false, from = full.top ? full.top.rows : [], groupsTotal = full.order.length;
+    if (!src || sibStr_(src.File_Mode) === 'shared') {                    // เสมอ/ใช้ข้อสอบร่วม: ลองตัดสินจาก "การจัดสอบ" (รูปแบบ+วัน–เวลา) อย่างเดียว ไม่ดูเรื่องไฟล์
+      var arr = group(done, afArrSignature_);
+      if (arr.top) { src = arr.top.sample; arrMode = true; from = arr.top.rows; groupsTotal = arr.order.length; }
+      else { fallback(full.top ? 'ตอนอื่นใช้ข้อสอบร่วมกับตอนเฉพาะ คัดลอกไม่ได้' : 'ตอนอื่นตอบไม่เหมือนกันและจำนวนเท่ากัน (ต้องตัดสินใจเอง)'); return; }
+    }
+    if (hasOfficial && sibStr_(src.Exam_Mode) !== 'central') {            // ตอนนี้มีวันสอบทะเบียนแล้ว แต่ตอนอื่นตอบว่าไม่ใช่สอบในตาราง (เช่น ตอนออนไลน์) → ใช้ตารางทะเบียนของตอนนี้
+      fallback('ตอนอื่นตอบว่าไม่ใช่สอบในตาราง แต่ตอนนี้อยู่ในตารางสอบทะเบียน'); return;
+    }
+    if (sibStr_(src.Exam_Mode) === 'central' && sibStr_(src.Schedule_Confirmed) !== 'เลือกวัน/เวลาเอง' && !hasOfficial) {
+      skipped.push(Object.assign({ reason: 'สอบในตารางทะเบียนแต่ตอนนี้ไม่มีวัน–เวลาในชีต Schedules' }, info)); return;
     }
     var values = {};
-    AF.COPY.forEach(function (k) { values[k] = src[k] === undefined ? '' : src[k]; });
-    fills.push(Object.assign({ values: values, from: groups[top[0]].rows.map(sibLabel_), groupSize: groups[top[0]].rows.length, groupsTotal: order.length }, info));
+    if (arrMode) { AF.ARR.forEach(function (k) { values[k] = src[k] === undefined ? '' : src[k]; }); values.File_Mode = 'later'; }   // ไฟล์/วัสดุแตกต่างกันไม่คัดลอก → ส่งภายหลัง
+    else AF.COPY.forEach(function (k) { values[k] = src[k] === undefined ? '' : src[k]; });
+    fills.push(Object.assign({ kind: arrMode ? 'arrangement' : 'copy', values: values, from: from.map(sibLabel_), groupSize: from.length, groupsTotal: groupsTotal }, info));
   });
   return { fills: fills, skipped: skipped };
 }
@@ -135,7 +160,12 @@ function previewAutoFill() {
   var msg = 'รอบ ' + p.session.sessionId + ' · จะเติม ' + p.plan.fills.length + ' ตอน · ข้าม ' + p.plan.skipped.length + ' ตอน · ' +
             (afPastDeadline_(p.info, n.todayIso, n.hhmm) ? 'เลยวันครบกำหนดแล้ว' : 'ยังไม่ถึงวันครบกำหนด (' + p.info.lastDayIso + ' ' + p.info.lastTime + ')');
   console.log(msg);
-  p.plan.fills.forEach(function (f) { console.log('เติม ' + f.course + ' ' + f.label + ' ← ' + f.from.join(', ') + ' (ตอบเหมือนกัน ' + f.groupSize + ' ตอน · วิชานี้มี ' + f.groupsTotal + ' กลุ่มคำตอบ)'); });
+  p.plan.fills.forEach(function (f) {
+    var how = f.kind === 'registrar' ? 'ตามตารางสอบทะเบียน ' + f.values.Requested_Exam_Date + ' ' + f.values.Requested_Start_Time + '-' + f.values.Requested_End_Time
+      : f.kind === 'no_exam' ? 'ไม่จัดสอบ (ไม่มีคำตอบ/ไม่มีวันทะเบียน)'
+      : (f.kind === 'arrangement' ? 'เฉพาะการจัดสอบ ไฟล์=ส่งภายหลัง ← ' : '← ') + f.from.join(', ') + ' (ตอบเหมือนกัน ' + f.groupSize + ' ตอน · วิชานี้มี ' + f.groupsTotal + ' กลุ่มคำตอบ)';
+    console.log('เติม ' + f.course + ' ' + f.label + ' ' + how);
+  });
   p.plan.skipped.forEach(function (s) { console.log('ข้าม ' + s.course + ' ' + s.label + ': ' + s.reason); });
   return { fills: p.plan.fills.length, skipped: p.plan.skipped.length, plan: p.plan };
 }
@@ -172,10 +202,10 @@ function applyAutoFillFromSiblings(opts) {
     // 2) เขียนทีละแถว (เฉพาะแถวที่แก้)
     plan.fills.forEach(function (f) {
       var i = rowOf[f.sectionKey], row = t.data[i].slice();
-      AF.COPY.forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = f.values[k]; });
+      Object.keys(f.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = f.values[k]; });
       row[t.idx.Status] = SIB.DONE_STATUS; row[t.idx.Submitted_At] = n.stamp; row[t.idx.Updated_At] = n.stamp;
       row[t.idx.Reviewed_By] = AF.MARK_BY; row[t.idx.Reviewed_At] = n.stamp;
-      row[t.idx.Review_Reason] = 'AUTO_FILL จาก ' + f.from.join(', ') + ' (' + n.stamp + ')';
+      row[t.idx.Review_Reason] = (f.reasonText || ('AUTO_FILL จาก ' + f.from.join(', '))) + ' (' + n.stamp + ')';
       if (t.idx.Draft_Step !== undefined) row[t.idx.Draft_Step] = '7';
       if (t.idx.Auto_Saved_At !== undefined) row[t.idx.Auto_Saved_At] = n.stamp;
       t.sh.getRange(2 + i, 1, 1, t.width).setValues([row]);
