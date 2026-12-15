@@ -3,12 +3,12 @@
 const fs = require('fs'), path = require('path');
 const BUNDLES = [
   { out: 'EmailReminder.gs', files: ['backend-common.gs', 'backend-sibling-answers.gs', 'backend-reminder-email.gs'], note: '' },
-  { out: 'StaffTools.gs', files: ['backend-autofill.gs', 'backend-staff-entry.gs'], note: ' ต้องวางหลัง EmailReminder.gs (ใช้ฟังก์ชันร่วมจากไฟล์นั้น)' }
+  { out: 'StaffTools.gs', files: ['backend-autofill.gs', 'backend-staff-entry.gs', 'backend-roster-sync.gs'], note: ' ต้องวางหลัง EmailReminder.gs (ใช้ฟังก์ชันร่วมจากไฟล์นั้น)' }
 ];
 const seenAll = {};
 for (const B of BUNDLES) {
 const FILES = B.files;
-const ALLOWED = /^(eexam[A-Za-z_]*|EEXAM|sib[A-Za-z_]*|SIB|SIB_SCHED_|rem[A-Za-z_]*|REM|REM_[A-Z_]+|setupReminderSettings|previewReminders|sendReminderTestToMe|sendRemindersToAll|af[A-Za-z_]*|AF|stf[A-Za-z_]*|STF|previewAutoFill|applyAutoFillFromSiblings|undoAutoFillFromSiblings|previewStaffEntries|applyStaffEntries|undoStaffEntries)$/;
+const ALLOWED = /^(eexam[A-Za-z_]*|EEXAM|sib[A-Za-z_]*|SIB|SIB_SCHED_|rem[A-Za-z_]*|REM|REM_[A-Z_]+|setupReminderSettings|previewReminders|sendReminderTestToMe|sendRemindersToAll|af[A-Za-z_]*|AF|stf[A-Za-z_]*|STF|previewAutoFill|applyAutoFillFromSiblings|undoAutoFillFromSiblings|previewStaffEntries|applyStaffEntries|undoStaffEntries|rsy[A-Za-z_]*|RSY|previewRosterSync|applyRosterSync|undoRosterSync)$/;
 let out = '/**\n * e-EXAM — ' + B.out + ' (ไฟล์เดียว วางเป็นไฟล์ใหม่ในโปรเจกต์ Apps Script)' + B.note + '\n * สร้างอัตโนมัติด้วย build-email-bundle.js จาก: ' + FILES.join(', ') + '\n * ห้ามแก้ไฟล์นี้ตรง ๆ — แก้ที่ไฟล์ต้นทางแล้วสร้างใหม่\n * ชื่อระดับบนสุดทุกตัวขึ้นต้นด้วย eexam / sib / rem (หรือเป็นฟังก์ชันที่กดรัน) จึงไม่ชนกับโค้ดเดิมของโปรเจกต์\n */\n';
 const names = [];
 for (const f of FILES) {
