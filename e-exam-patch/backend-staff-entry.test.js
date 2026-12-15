@@ -109,3 +109,13 @@ T('รายการจริงใน stfEntries_: ไม่มีชื่อ
   assert.ok(e.find(x => x.course === '127341').hold);
   assert.strictEqual(e.filter(x => x.hold).length, 1);
 });
+T('เวลาใน Schedules เป็นชนิดเวลา (getValues ได้ Date ปี 1899) ต้องอ่านจากข้อความที่แสดง → ตรงทะเบียน', () => {
+  const { ctx, sheets } = mk(); run(ctx, ENTRIES);
+  const sh = sheets.Schedules, bad = new Date(1899, 11, 30, 11, 53, 0);
+  const orig = sh.getRange.bind(sh);
+  sh.getRange = (r, c, nr, nc) => { const g = orig(r, c, nr, nc); return { getValues: () => g.getValues().map(row => row.map((v, j) => (r > 1 && (c + j === 5 || c + j === 6)) ? bad : v)), getDisplayValues: () => g.getValues(), setValues: g.setValues }; };
+  const m = run(ctx, `SIB_SCHED_ = null; sibScheduleMap_()`);
+  assert.strictEqual(run(ctx, `sibTime_('${'12:00'}')`), '12:00');
+  assert.strictEqual(m[`${S}|400|1|000`].start, '15:30');
+  assert.strictEqual(run(ctx, `sibTime_(0.5)`), '12:00'); assert.strictEqual(run(ctx, `sibTime_('3:30 PM')`), '15:30');
+});

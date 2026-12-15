@@ -121,8 +121,10 @@ function sibScheduleMap_() {
     var head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], c = {};
     head.forEach(function (h, i) { c[String(h)] = i; });
     if (c.Section_Key !== undefined && c.Exam_Date !== undefined && c.Start_Time !== undefined && c.End_Time !== undefined) {
-      sh.getRange(2, 1, sh.getLastRow() - 1, head.length).getValues().forEach(function (r) {
-        map[sibStr_(r[c.Section_Key])] = { date: r[c.Exam_Date], start: r[c.Start_Time], end: r[c.End_Time] };   // แถวหลังสุดชนะ
+      var rng = sh.getRange(2, 1, sh.getLastRow() - 1, head.length), vals = rng.getValues();
+      var disp = typeof rng.getDisplayValues === 'function' ? rng.getDisplayValues() : vals;     // เวลาในชีตเป็นชนิดเวลา → getValues ได้ Date ปี 1899 อ่านผิด จึงใช้ข้อความที่แสดงสำหรับเวลา
+      vals.forEach(function (r, i) {
+        map[sibStr_(r[c.Section_Key])] = { date: r[c.Exam_Date], start: disp[i][c.Start_Time], end: disp[i][c.End_Time] };   // แถวหลังสุดชนะ
       });
     }
   }
@@ -180,8 +182,12 @@ function sibDate_(v) {
   return '';
 }
 function sibTime_(v) {
-  var m = sibStr_(v).match(/^(\d{1,2}):(\d{2})/);
-  return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : '';
+  if (typeof v === 'number' && v >= 0 && v < 1) { var t = Math.round(v * 1440); return ('0' + Math.floor(t / 60)).slice(-2) + ':' + ('0' + (t % 60)).slice(-2); }   // เศษส่วนของวัน
+  var m = sibStr_(v).match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?/);
+  if (!m) return '';
+  var h = +m[1];
+  if (m[3]) { var pm = m[3].toLowerCase() === 'pm'; h = (h % 12) + (pm ? 12 : 0); }
+  return ('0' + h).slice(-2) + ':' + m[2];
 }
 
 /**
