@@ -140,3 +140,18 @@ T('ไม่มีตอนอื่นให้อิง + มีวันท�
   assert.deepStrictEqual(by, { '960': 'no_exam:no_exam', '962': 'registrar:central', '964': 'registrar:central', '965': 'registrar:central', '966': 'no_exam:no_exam' });
   assert(plan.fills.find(f => f.course === '960').reasonText.includes('กรอกวิชาอื่นแล้ว'));
 });
+T('กติการะดับวิชา: registrar = ใช้ตารางทะเบียนทุกตอน แม้อาจารย์กรอกวิชาอื่นแล้ว; mode:self_arranged = ทำตามตอนที่ตอบจัดสอบเอง ไม่ใช่ไม่มีสอบ', () => {
+  const { ctx } = mk();
+  const rows = [R('970', '1', 'confirmed', 'p@x'), R('970', '2', 'confirmed', 'q@x'), R('971', '1', 'submitted', 'p@x', DONE(CUSTOM)),
+    R('980', '1', 'confirmed', 'x@x'), R('980', '2', 'submitted', 'a@x', DONE(NOEXAM)), R('980', '3', 'submitted', 'b@x', DONE({ Exam_Mode: 'self_arranged', Exam_Format: 'self_arranged', File_Mode: 'self', Bluebooks_Per_Student: '30' }))];
+  ctx.ROWS = rows;
+  const off = k => `'${S}|${k}|1|000': {date:'23/01/2027', start:'12:00', end:'15:00'}`;
+  const plan = run(ctx, `afPlan_(ROWS, '${S}', {${off('970')}, '${S}|970|2|000': {date:'23/01/2027', start:'12:00', end:'15:00'}}, {'970': 'registrar', '980': 'mode:self_arranged'})`);
+  const by = Object.fromEntries(plan.fills.map(f => [f.course + '-' + f.label, f]));
+  assert.deepStrictEqual([by['970-ตอน 1'].kind, by['970-ตอน 1'].values.Requested_Exam_Date, by['970-ตอน 1'].values.File_Mode], ['registrar', '23/01/2027', 'later']);   // p กรอกวิชาอื่นแล้ว แต่กติกาวิชาชนะ
+  assert.strictEqual(by['970-ตอน 2'].kind, 'registrar');
+  assert.deepStrictEqual([by['980-ตอน 1'].kind, by['980-ตอน 1'].values.Exam_Mode, by['980-ตอน 1'].values.File_Mode, 'Bluebooks_Per_Student' in by['980-ตอน 1'].values], ['arrangement', 'self_arranged', 'later', false]);
+  assert.strictEqual(plan.skipped.length, 0);
+  // ค่าเริ่มต้นของโค้ดจริง: มีเฉพาะรหัสวิชา
+  assert.deepStrictEqual(run(ctx, 'AF.RULES'), { '126330': 'registrar', '128310': 'mode:self_arranged' });
+});

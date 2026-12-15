@@ -38,6 +38,10 @@ var AF = {
              'Updated_At', 'Reviewed_By', 'Reviewed_At', 'Review_Reason'],
   // คอลัมน์ "การจัดสอบ" (ไม่รวมไฟล์/วัสดุ) ใช้ตัดสินเมื่อคำตอบเต็มเสมอกันหรือตอนอื่นใช้ไฟล์ร่วม
   ARR: ['Exam_Mode', 'Exam_Format', 'Schedule_Confirmed', 'Requested_Exam_Date', 'Requested_Start_Time', 'Requested_End_Time', 'Schedule_Change_Reason'],
+  // กติการะดับวิชาที่เจ้าหน้าที่ตัดสินแล้ว (ใช้รหัสวิชาเท่านั้น ไม่มีข้อมูลบุคคล): ตอนที่ยังไม่ตอบของวิชานั้นให้เป็นไปตามนี้ก่อนกติกาทั่วไป
+  //   'registrar'            = ใช้ตารางสอบทะเบียนของตอนนั้น (ถ้ามีวัน–เวลา) ไฟล์ = later
+  //   'mode:<Exam_Mode>'     = ทำตามการจัดสอบของตอนอื่นที่ตอบ Exam_Mode นั้นไว้ (ไฟล์ = later)
+  RULES: { '126330': 'registrar', '128310': 'mode:self_arranged' },
   MARK_BY: 'system:auto-fill-from-siblings',
   BACKUP_PREFIX: 'AutoFillBackup_',
   TZ: 'Asia/Bangkok'
@@ -62,7 +66,8 @@ function afSignature_(row) {
  * @param {Object}   schedMap   แผนที่ Section_Key → {date,start,end} จากชีต Schedules
  * @return {{fills:Object[], skipped:Object[]}}
  */
-function afPlan_(rows, sessionId, schedMap) {
+function afPlan_(rows, sessionId, schedMap, rules) {
+  rules = rules || AF.RULES;
   var inSession = rows.filter(function (r) { return sibStr_(r.Session_ID) === sibStr_(sessionId); });
   var doneByCourse = {};
   inSession.forEach(function (r) {
@@ -96,8 +101,8 @@ function afPlan_(rows, sessionId, schedMap) {
     var official = schedMap[info.sectionKey], hasOfficial = !!(official && sibDate_(official.date));
 
     // ตกลงไม่ได้จากตอนอื่น → ใช้ตารางสอบทะเบียนถ้าตอนนี้มีวัน–เวลา; ถ้าไม่มีตอนไหนในวิชาตอบเลยและไม่มีวันทะเบียน = ไม่จัดสอบ; นอกนั้นข้าม
-    function fallback(reason) {
-      if (hasOfficial && !done.length && answeredOtherCourse(r)) {       // ไม่มีตอนอื่นให้อิง: อาจารย์กรอกวิชาอื่นแล้วแต่ไม่ได้กรอกวิชานี้ → ถือว่าไม่จัดสอบวิชานี้
+    function fallback(reason, forceRegistrar) {
+      if (hasOfficial && !forceRegistrar && !done.length && answeredOtherCourse(r)) {       // ไม่มีตอนอื่นให้อิง: อาจารย์กรอกวิชาอื่นแล้วแต่ไม่ได้กรอกวิชานี้ → ถือว่าไม่จัดสอบวิชานี้
         fills.push(Object.assign({ kind: 'no_exam', from: [], groupSize: 0, groupsTotal: 0, reasonText: 'AUTO_FILL ไม่จัดสอบ: อาจารย์ผู้รับผิดชอบกรอกวิชาอื่นแล้วแต่ไม่ได้กรอกวิชานี้',
           values: { Exam_Mode: 'no_exam', Exam_Format: 'no_exam' } }, info));
       } else if (hasOfficial) {
@@ -111,6 +116,16 @@ function afPlan_(rows, sessionId, schedMap) {
       } else skipped.push(Object.assign({ reason: reason }, info));
     }
 
+    var rule = rules[info.course];
+    if (rule === 'registrar' && hasOfficial) { fallback('เจ้าหน้าที่กำหนดให้วิชานี้ใช้ตารางสอบทะเบียน', true); return; }
+    if (rule && rule.indexOf('mode:') === 0) {
+      var want = rule.slice(5), pick = done.filter(function (d) { return sibStr_(d.Exam_Mode) === want; })[0];
+      if (pick) {
+        var vals = {}; AF.ARR.forEach(function (k) { vals[k] = pick[k] === undefined ? '' : pick[k]; }); vals.File_Mode = 'later';
+        fills.push(Object.assign({ kind: 'arrangement', values: vals, from: [sibLabel_(pick)], groupSize: 1, groupsTotal: 1, reasonText: 'AUTO_FILL ตามที่เจ้าหน้าที่กำหนดให้วิชานี้เป็น ' + want + ' (ตาม ' + sibLabel_(pick) + ')' }, info));
+        return;
+      }
+    }
     if (!done.length) { fallback('ไม่มีตอนอื่นในวิชานี้ที่กรอกแล้ว'); return; }
 
     var full = group(done, afSignature_), src = full.top ? full.top.sample : null, arrMode = false, from = full.top ? full.top.rows : [], groupsTotal = full.order.length;
