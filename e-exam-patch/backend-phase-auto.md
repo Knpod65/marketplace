@@ -240,3 +240,9 @@ soft delete เฉพาะภาคเดียว, สลับคอลัม
 - `backend-sibling-answers.gs` เป็นไลบรารีล้วน; endpoint `listSiblingAnswers` อยู่ใน `backend-sibling-api.gs` (ต้องมี `requireUser_`)
 - วางเฉพาะอีเมล: รัน `node build-email-bundle.js` ได้ `apps-script/EmailReminder.gs` ไฟล์เดียว (ชื่อระดับบนสุดขึ้นต้น eexam/sib/rem จึงไม่ชนโค้ดเดิม) ทดสอบด้วย `BUNDLE=1 node backend-reminder-email.test.js`
 - ลำดับรัน: `setupReminderSettings()` → ตั้ง `REM_APP_URL`, `REM_FROM_ADDRESS` (ต้องเป็น Send-mail-as alias ของเจ้าของสคริปต์) → `sendReminderTestToMe()` → `previewReminders()` → `sendRemindersToAll({confirm:true})`
+
+## 13. บันทึกแทนอาจารย์ + เติมจากตอนอื่น (StaffTools.gs)
+
+- `apps-script/StaffTools.gs` = `backend-autofill.gs` + `backend-staff-entry.gs` (ต้องวางหลัง EmailReminder.gs) สร้างด้วย `node build-email-bundle.js`
+- `previewStaffEntries()` → `applyStaffEntries({apply:true, confirm:true})` บันทึกคำตอบที่อาจารย์แจ้งทางข้อความตามรายการใน `stfEntries_()` (เฉพาะรหัสวิชา ไม่มีชื่อบุคคล): ไฟล์ข้อสอบไม่ระบุ = `later`, ลงชื่อผู้รันใน Confirmed_By/Reviewed_By/Audit_Log, สำรองชีต `StaffEntryBackup_*`, ไม่เขียนทับตอนที่อาจารย์ส่งเองแล้ว, รายการที่มี `hold` จะไม่ถูกเขียน
+- ลำดับ: บันทึกแทนอาจารย์ก่อน → `previewAutoFill()` → `applyAutoFillFromSiblings({apply:true, confirm:true})` (ตอนที่ถูกบันทึกแทนนับเป็นตอนที่ตอบแล้ว จึงเป็นแหล่งให้ตอนอื่นในวิชาเดียวกัน)

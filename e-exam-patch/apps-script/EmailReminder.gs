@@ -1,5 +1,5 @@
 /**
- * e-EXAM — อีเมลสรุป/เตือนอาจารย์ (ไฟล์เดียว วางเป็นไฟล์ใหม่ในโปรเจกต์ Apps Script เช่น EmailReminder.gs)
+ * e-EXAM — EmailReminder.gs (ไฟล์เดียว วางเป็นไฟล์ใหม่ในโปรเจกต์ Apps Script)
  * สร้างอัตโนมัติด้วย build-email-bundle.js จาก: backend-common.gs, backend-sibling-answers.gs, backend-reminder-email.gs
  * ห้ามแก้ไฟล์นี้ตรง ๆ — แก้ที่ไฟล์ต้นทางแล้วสร้างใหม่
  * ชื่อระดับบนสุดทุกตัวขึ้นต้นด้วย eexam / sib / rem (หรือเป็นฟังก์ชันที่กดรัน) จึงไม่ชนกับโค้ดเดิมของโปรเจกต์
