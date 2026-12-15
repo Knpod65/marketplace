@@ -58,17 +58,17 @@ T('แผน: เสียงข้างมาก → การจัดสอ�
   const { ctx } = mk(); ctx.ROWS = DATA;
   const plan = run(ctx, `afPlan_(ROWS, '${S}', {'${S}|400|1|000': {date:'21/01/2027', start:'15:30', end:'18:30'}, '${S}|800|1|000': {date:'20/01/2027', start:'12:00', end:'15:00'}})`);
   const by = Object.fromEntries(plan.fills.map(f => [f.course + '-' + f.label, f]));
-  assert.deepStrictEqual(plan.fills.map(f => f.course + ':' + f.kind), ['100:copy', '300:arrangement', '400:copy', '500:no_exam', '600:no_exam', '800:registrar', '700:copy']);
+  assert.deepStrictEqual(plan.fills.map(f => f.course + ':' + f.kind), ['100:copy', '300:arrangement', '400:copy', '500:no_exam', '600:no_exam', '800:copy', '700:copy']);
   assert.deepStrictEqual(by['100-ตอน 1'].from, ['ตอน 2', 'ตอน 3']);
   assert.strictEqual(by['100-ตอน 1'].values.Exam_Mode, 'no_exam'); assert.strictEqual(by['700-ตอน 1'].values.Requested_Exam_Date, '18/01/2027');
   assert.deepStrictEqual([by['300-ตอน 1'].values.Exam_Mode, by['300-ตอน 1'].values.File_Mode, by['300-ตอน 1'].values.Requested_Exam_Date, 'Shared_With_Sections' in by['300-ตอน 1'].values], ['central', 'later', '18/01/2027', false]);   // ไฟล์ร่วมไม่คัดลอก
-  assert.deepStrictEqual([by['800-ตอน 1'].values.Schedule_Confirmed, by['800-ตอน 1'].values.Requested_Exam_Date, by['800-ตอน 1'].values.Requested_Start_Time, by['800-ตอน 1'].values.File_Mode], ['ตามตารางทะเบียน', '20/01/2027', '12:00', 'later']);   // ตอนอื่นออนไลน์ แต่ตอนนี้มีวันทะเบียน
+  assert.deepStrictEqual([by['800-ตอน 1'].values.Exam_Mode, by['800-ตอน 1'].values.Requested_Exam_Date], ['online', '']);   // ตอนอื่นออนไลน์ → คัดลอกออนไลน์ แม้ตอนนี้มีวันในตารางทะเบียน (เช่น 140104)
   assert.deepStrictEqual(Object.keys(by['500-ตอน 1'].values), ['Exam_Mode', 'Exam_Format']);
   const why = Object.fromEntries(plan.skipped.map(s => [s.course + '-' + s.label, s.reason]));
   assert.deepStrictEqual(Object.keys(why), ['200-ตอน 1', '400-ตอน 3']);
   assert(/ไม่เหมือนกัน.*เท่ากัน/.test(why['200-ตอน 1']) && /ไม่มีวัน–เวลา/.test(why['400-ตอน 3']));
 });
-T('จริง: คำตอบเต็มเสมอเพราะต่างกันแค่ไฟล์ แต่การจัดสอบตรงกัน → เติมเฉพาะการจัดสอบ; 140104-like: ตอนอื่นออนไลน์ + ทะเบียนมีวัน → ตามทะเบียน', () => {
+T('จริง: คำตอบเต็มเสมอเพราะต่างกันแค่ไฟล์ แต่การจัดสอบตรงกัน → เติมเฉพาะการจัดสอบ; 140104-like: ตอนอื่นออนไลน์ + ทะเบียนมีวัน → คัดลอกออนไลน์', () => {
   const { ctx } = mk();
   const REG = { Exam_Mode: 'central', Exam_Format: 'central', Schedule_Confirmed: 'ตามตารางทะเบียน', Requested_Exam_Date: '21/01/2027', Requested_Start_Time: '15:30', Requested_End_Time: '18:30' };
   const rows = [R('900', '4', 'confirmed', 'x@x'), R('900', '1', 'submitted', 'a@x', DONE(Object.assign({}, REG, { File_Mode: 'later' }))),
@@ -77,9 +77,9 @@ T('จริง: คำตอบเต็มเสมอเพราะต่า
     R('950', '5', 'confirmed', 'x@x'), R('950', '701', 'submitted', 'a@x', DONE({ Exam_Mode: 'online', Exam_Format: 'online' }))];
   ctx.ROWS = rows;
   const plan = run(ctx, `afPlan_(ROWS, '${S}', {'${S}|900|4|000': {date:'21/01/2027', start:'15:30', end:'18:30'}, '${S}|950|5|000': {date:'20/01/2027', start:'12:00', end:'15:00'}})`);
-  assert.deepStrictEqual(plan.fills.map(f => f.course + ':' + f.kind), ['900:arrangement', '950:registrar']);
+  assert.deepStrictEqual(plan.fills.map(f => f.course + ':' + f.kind), ['900:arrangement', '950:copy']);
   assert.deepStrictEqual([plan.fills[0].values.Requested_Exam_Date, plan.fills[0].values.File_Mode, plan.fills[0].groupSize], ['21/01/2027', 'later', 3]);
-  assert.strictEqual(plan.fills[1].values.Requested_Exam_Date, '20/01/2027');
+  assert.strictEqual(plan.fills[1].values.Exam_Mode, 'online');
   assert.strictEqual(plan.skipped.length, 0);
 });
 T('previewAutoFill และ apply ที่ไม่ได้สั่ง apply:true ไม่เขียนอะไรเลย', () => {
@@ -126,4 +126,17 @@ T('หัวตารางไม่ครบ → error ชัดเจน; ไ�
   const { ctx, sheets } = mk(); sheets.Exam_Responses.cells['1,13'] = 'Review_Reasonx';
   assert.throws(() => run(ctx, 'previewAutoFill()'), /หัวตารางไม่ครบ: Review_Reason/);
   const n = mk(); run(n.ctx, 'eexamActiveSession_ = function(){ return null; };'); assert.throws(() => run(n.ctx, 'previewAutoFill()'), /ไม่มีรอบสอบที่เปิดใช้งาน/);
+});
+T('ไม่มีตอนอื่นให้อิง + มีวันทะเบียน: อาจารย์กรอกวิชาอื่นแล้ว → ไม่จัดสอบ; ยังไม่กรอกอะไร → ตามตารางทะเบียน; ที่ระบบเติมเองไม่นับว่ากรอก', () => {
+  const { ctx } = mk();
+  const rows = [R('960', '1', 'confirmed', 'p@x'), R('961', '1', 'submitted', 'p@x', DONE(CUSTOM)),                    // p กรอกวิชา 961 แล้ว
+    R('962', '1', 'confirmed', 'q@x'), R('963', '1', 'submitted', 'q@x', DONE(Object.assign({}, NOEXAM, { Reviewed_By: 'system:auto-fill-from-siblings' }))),   // q ถูกระบบเติมให้ ไม่นับ
+    R('964', '1', 'confirmed', 'r@x'), R('965', '1', 'confirmed', 'r@x'),                                          // r ยังไม่กรอกอะไร
+    R('966', '1', 'confirmed', 'P@X, z@x')];                                                                        // หลายอีเมล/ตัวพิมพ์ต่าง ใช้ได้
+  ctx.ROWS = rows;
+  const off = k => `'${S}|${k}|1|000': {date:'20/01/2027', start:'12:00', end:'15:00'}`;
+  const plan = run(ctx, `afPlan_(ROWS, '${S}', {${['960', '962', '964', '965', '966'].map(off).join(',')}})`);
+  const by = Object.fromEntries(plan.fills.map(f => [f.course, f.kind + ':' + f.values.Exam_Mode]));
+  assert.deepStrictEqual(by, { '960': 'no_exam:no_exam', '962': 'registrar:central', '964': 'registrar:central', '965': 'registrar:central', '966': 'no_exam:no_exam' });
+  assert(plan.fills.find(f => f.course === '960').reasonText.includes('กรอกวิชาอื่นแล้ว'));
 });

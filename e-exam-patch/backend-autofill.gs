@@ -15,7 +15,9 @@
  *   - เฉพาะตอนของรอบที่เปิดอยู่ที่ยังไม่ส่ง และวิชานั้นมีตอนอื่นที่ส่งแล้วอย่างน้อยหนึ่งตอน
  *   - ถ้าตอนอื่นตอบไม่เหมือนกัน ใช้คำตอบที่มีมากที่สุด; ถ้าเสมอกัน ข้าม
  *   - ถ้าคำตอบเต็มเสมอกัน หรือตอนอื่นเลือก "ใช้ข้อสอบร่วมกับตอน…" → ตัดสินจาก "การจัดสอบ" (รูปแบบ+วัน–เวลา) อย่างเดียว ถ้าตรงกัน เติมเฉพาะการจัดสอบ และ File_Mode = later
- *   - ตกลงไม่ได้ หรือตอนนี้มีวันสอบทะเบียนแต่ตอนอื่นไม่ได้สอบในตาราง (เช่น ตอนออนไลน์) → ใช้ตารางสอบทะเบียนของตอนนี้ (ตามตารางทะเบียน, ไฟล์ = later)
+ *   - ตกลงไม่ได้ (เสมอ/ไฟล์ร่วมที่การจัดสอบก็ไม่ตรง) และตอนนี้มีวันทะเบียน → ตามตารางสอบทะเบียน (ไฟล์ = later)
+ *   - ไม่มีตอนอื่นให้อิง แต่มีวันทะเบียน: ถ้าอาจารย์ผู้รับผิดชอบกรอกวิชาอื่นแล้ว (ไม่นับที่ระบบเติมเอง) → ไม่จัดสอบ; ถ้ายังไม่กรอกอะไรเลย → ตามตารางทะเบียน
+ *   - ตอนอื่นตอบ "ออนไลน์" → คัดลอกตามนั้นแม้ตอนนี้มีวันในตารางทะเบียน (เช่น 140104 สอบออนไลน์วันเดียวกัน ไม่ใช่ตารางสอบของคณะ)
  *   - ไม่มีตอนไหนในวิชาตอบเลย และไม่มีวันสอบในตารางทะเบียน → ไม่จัดสอบ (no_exam)
  *   - ข้ามเมื่อสอบในตารางตามทะเบียนแต่ตอนนี้ไม่มีวัน–เวลาในชีต Schedules, หรือคำตอบเสมอกันโดยไม่มีวันทะเบียน (ต้องตัดสินใจเอง)
  *   - คัดลอกเฉพาะคำตอบ ไม่คัดลอกไฟล์ข้อสอบ ผู้รับผิดชอบ หรือบันทึกเกี่ยวกับนักศึกษา
@@ -45,6 +47,7 @@ var AF = {
  * ฟังก์ชันล้วน
  * ===================================================================== */
 
+function afEmails_(v) { return sibStr_(v).toLowerCase().split(/[\s,;]+/).filter(function (x) { return x; }); }
 function afArrSignature_(row) { return JSON.stringify(AF.ARR.map(function (k) { return sibStr_(row[k]); })); }
 
 /** ลายเซ็นของคำตอบ (ใช้จัดกลุ่มคำตอบที่เหมือนกัน) — ไม่รวมวัน–เวลาที่ส่ง/ผู้ตอบ */
@@ -76,6 +79,15 @@ function afPlan_(rows, sessionId, schedMap) {
     var top = order.filter(function (x) { return groups[x].rows.length === max; });
     return { groups: groups, order: order, top: top.length === 1 ? groups[top[0]] : null };
   }
+  // อาจารย์ที่ "กรอกแล้ว" = มีตอนที่ส่งแล้ว (ไม่นับที่ระบบเติมให้เอง) → อีเมล → ชุดรหัสวิชาที่กรอก
+  var answeredBy = {};
+  inSession.forEach(function (r) {
+    if (sibStr_(r.Status) !== SIB.DONE_STATUS || sibStr_(r.Reviewed_By) === AF.MARK_BY) return;
+    afEmails_(r.Responsible_Email).forEach(function (e) { (answeredBy[e] = answeredBy[e] || {})[sibStr_(r.Course_Code)] = true; });
+  });
+  function answeredOtherCourse(r) {
+    return afEmails_(r.Responsible_Email).some(function (e) { return Object.keys(answeredBy[e] || {}).some(function (c) { return c !== sibStr_(r.Course_Code); }); });
+  }
   var fills = [], skipped = [];
   inSession.forEach(function (r) {
     if (sibStr_(r.Status) === SIB.DONE_STATUS) return;
@@ -85,7 +97,10 @@ function afPlan_(rows, sessionId, schedMap) {
 
     // ตกลงไม่ได้จากตอนอื่น → ใช้ตารางสอบทะเบียนถ้าตอนนี้มีวัน–เวลา; ถ้าไม่มีตอนไหนในวิชาตอบเลยและไม่มีวันทะเบียน = ไม่จัดสอบ; นอกนั้นข้าม
     function fallback(reason) {
-      if (hasOfficial) {
+      if (hasOfficial && !done.length && answeredOtherCourse(r)) {       // ไม่มีตอนอื่นให้อิง: อาจารย์กรอกวิชาอื่นแล้วแต่ไม่ได้กรอกวิชานี้ → ถือว่าไม่จัดสอบวิชานี้
+        fills.push(Object.assign({ kind: 'no_exam', from: [], groupSize: 0, groupsTotal: 0, reasonText: 'AUTO_FILL ไม่จัดสอบ: อาจารย์ผู้รับผิดชอบกรอกวิชาอื่นแล้วแต่ไม่ได้กรอกวิชานี้',
+          values: { Exam_Mode: 'no_exam', Exam_Format: 'no_exam' } }, info));
+      } else if (hasOfficial) {
         var iso = sibDate_(official.date);
         fills.push(Object.assign({ kind: 'registrar', from: [], groupSize: 0, groupsTotal: 0, reasonText: 'AUTO_FILL ตามตารางสอบทะเบียน (' + reason + ')',
           values: { Exam_Mode: 'central', Exam_Format: 'central', Schedule_Confirmed: 'ตามตารางทะเบียน', Requested_Exam_Date: iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4),
@@ -104,8 +119,8 @@ function afPlan_(rows, sessionId, schedMap) {
       if (arr.top) { src = arr.top.sample; arrMode = true; from = arr.top.rows; groupsTotal = arr.order.length; }
       else { fallback(full.top ? 'ตอนอื่นใช้ข้อสอบร่วมกับตอนเฉพาะ คัดลอกไม่ได้' : 'ตอนอื่นตอบไม่เหมือนกันและจำนวนเท่ากัน (ต้องตัดสินใจเอง)'); return; }
     }
-    if (hasOfficial && sibStr_(src.Exam_Mode) !== 'central') {            // ตอนนี้มีวันสอบทะเบียนแล้ว แต่ตอนอื่นตอบว่าไม่ใช่สอบในตาราง (เช่น ตอนออนไลน์) → ใช้ตารางทะเบียนของตอนนี้
-      fallback('ตอนอื่นตอบว่าไม่ใช่สอบในตาราง แต่ตอนนี้อยู่ในตารางสอบทะเบียน'); return;
+    if (hasOfficial && sibStr_(src.Exam_Mode) !== 'central' && sibStr_(src.Exam_Mode) !== 'online') {   // ตอนนี้อยู่ในตารางทะเบียนแต่ตอนอื่นตอบแบบอื่นที่ไม่ใช่ตาราง/ออนไลน์ → ต้องตัดสินใจเอง
+      skipped.push(Object.assign({ reason: 'ตอนนี้อยู่ในตารางสอบทะเบียน แต่ตอนอื่นตอบว่าไม่ใช่สอบในตาราง (ต้องตัดสินใจเอง)' }, info)); return;
     }
     if (sibStr_(src.Exam_Mode) === 'central' && sibStr_(src.Schedule_Confirmed) !== 'เลือกวัน/เวลาเอง' && !hasOfficial) {
       skipped.push(Object.assign({ reason: 'สอบในตารางทะเบียนแต่ตอนนี้ไม่มีวัน–เวลาในชีต Schedules' }, info)); return;
