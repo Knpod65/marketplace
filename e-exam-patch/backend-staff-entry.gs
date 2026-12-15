@@ -7,7 +7,8 @@
  *
  * รายการที่จะบันทึกอยู่ใน stfEntries_() — ใช้เฉพาะรหัสวิชา/ตอน (ไม่ใส่ชื่ออาจารย์) แก้ที่ฟังก์ชันนั้นได้เมื่อมีข้อมูลใหม่
  * กติกา: ไม่ระบุว่าจะนำไฟล์ข้อสอบมาเองไหม → File_Mode = later (ส่งภายหลัง)
- *        ไม่เขียนทับตอนที่อาจารย์ส่งเองแล้ว (Status = submitted) · รายการที่มี hold จะไม่ถูกเขียน แต่รายงานเหตุผล
+ *        ไม่เขียนทับตอนที่อาจารย์ส่งเองแล้ว (Status = submitted) ยกเว้นรายการที่ตั้ง dateOnly:true — เติมเฉพาะวัน–เวลา+หมายเหตุ คำตอบเดิม (รูปแบบสอบ/ไฟล์) คงไว้
+ *        รายการที่มี hold จะไม่ถูกเขียน แต่รายงานเหตุผล
  *        Schedule_Confirmed = 'ตามตารางทะเบียน' ถ้าวัน–เวลาตรงกับ Schedules ไม่ตรง = 'เลือกวัน/เวลาเอง'
  * พึ่ง eexamDb_, eexamLock_, eexamAudit_, eexamActiveSession_, sib*, af* (backend-autofill.gs: afRead_, afNow_)
  */
@@ -17,8 +18,8 @@ var STF = { MARK: 'STAFF_ENTRY', BACKUP_PREFIX: 'StaffEntryBackup_', REQUIRED: [
 /** รายการจากข้อความที่อาจารย์ตอบ (เฉพาะรหัสวิชา — ไม่มีข้อมูลส่วนบุคคล) วันที่ใช้ ค.ศ. yyyy-mm-dd (2570 = 2027) */
 function stfEntries_() {
   return [
-    { course: '127341', sec: '001', date: '2027-01-23', start: '12:00', end: '14:00',
-      hold: 'อาจารย์เขียน "อาทิตย์ 23 ม.ค." แต่ 23 ม.ค. 2570 เป็นวันเสาร์ (วันอาทิตย์คือ 24) — ยืนยันวันก่อนแล้วเอา hold ออก' },
+    { course: '127341', sec: '001', date: '2027-01-23', start: '12:00', end: '14:00', dateOnly: true,
+      note: 'อาจารย์แจ้งวัน–เวลานัดสอบเพิ่มเติมทางข้อความ (15 ธ.ค. 2569)' },
     { course: '128423', sec: '001', date: '2027-01-20', start: '12:00', end: '15:00', note: 'ห้อง PSB 1205 (อาจารย์แจ้งไว้เพื่อเตือน)' },
     { course: '126441', sec: '001', date: '2027-01-24', start: '12:00', end: '15:00' },
     { course: '126452', sec: '001', date: '2027-01-23', start: '12:00', end: '15:00' },
@@ -42,14 +43,16 @@ function stfPlan_(entries, rows, sessionId, schedMap) {
     var row = byKey[key], who = { course: e.course, sec: e.sec, sectionKey: key };
     if (e.hold) { skipped.push(Object.assign({ reason: 'พักไว้: ' + e.hold }, who)); return; }
     if (!row) { skipped.push(Object.assign({ reason: 'ไม่พบตอนนี้ในรอบสอบ (ตรวจรหัสวิชา/ตอน — ไม่เดาให้)' }, who)); return; }
-    if (sibStr_(row.Status) === SIB.DONE_STATUS) { skipped.push(Object.assign({ reason: 'อาจารย์ส่งคำตอบเองแล้ว ไม่เขียนทับ' }, who)); return; }
+    var done = sibStr_(row.Status) === SIB.DONE_STATUS;
+    if (done && !e.dateOnly) { skipped.push(Object.assign({ reason: 'อาจารย์ส่งคำตอบเองแล้ว ไม่เขียนทับ' }, who)); return; }
     if (!stfDmy_(e.date) || !/^\d{2}:\d{2}$/.test(e.start) || !/^\d{2}:\d{2}$/.test(e.end)) { skipped.push(Object.assign({ reason: 'วัน/เวลาในรายการไม่ถูกรูปแบบ' }, who)); return; }
     var off = schedMap[key], same = !!(off && sibDate_(off.date) === e.date && sibTime_(off.start) === e.start && sibTime_(off.end) === e.end);
-    var values = { Exam_Mode: 'central', Exam_Format: 'central', Schedule_Confirmed: same ? 'ตามตารางทะเบียน' : 'เลือกวัน/เวลาเอง',
+    var dateOnly = done && e.dateOnly === true;
+    var values = dateOnly ? { Requested_Exam_Date: stfDmy_(e.date), Requested_Start_Time: e.start, Requested_End_Time: e.end } : { Exam_Mode: 'central', Exam_Format: 'central', Schedule_Confirmed: same ? 'ตามตารางทะเบียน' : 'เลือกวัน/เวลาเอง',
       Requested_Exam_Date: stfDmy_(e.date), Requested_Start_Time: e.start, Requested_End_Time: e.end, File_Mode: 'later' };
-    if (e.bluebooks) values.Bluebooks_Per_Student = e.bluebooks;
+    if (e.bluebooks && !dateOnly) values.Bluebooks_Per_Student = e.bluebooks;
     if (e.note) values.Special_Instructions = e.note;
-    changes.push({ sectionKey: key, label: sibLabel_(row), course: e.course, values: values, official: off ? sibDate_(off.date) + ' ' + sibTime_(off.start) + '-' + sibTime_(off.end) : '' });
+    changes.push({ sectionKey: key, label: sibLabel_(row), course: e.course, dateOnly: dateOnly, values: values, official: off ? sibDate_(off.date) + ' ' + sibTime_(off.start) + '-' + sibTime_(off.end) : '' });
   });
   return { changes: changes, skipped: skipped };
 }
@@ -76,7 +79,7 @@ function previewStaffEntries() {
   console.log('รอบ ' + p.session.sessionId + ' · จะบันทึก ' + p.plan.changes.length + ' ตอน · ข้าม ' + p.plan.skipped.length + ' ตอน · ผู้ลงชื่อ: ' + stfActor_());
   p.plan.changes.forEach(function (c) {
     console.log('บันทึก ' + c.course + ' ' + c.label + ' → ' + c.values.Requested_Exam_Date + ' ' + c.values.Requested_Start_Time + '-' + c.values.Requested_End_Time +
-      ' [' + c.values.Schedule_Confirmed + (c.official ? ' · ทะเบียน ' + c.official : '') + '] ไฟล์=ส่งภายหลัง' + (c.values.Bluebooks_Per_Student ? ' · สมุด ' + c.values.Bluebooks_Per_Student : ''));
+      (c.dateOnly ? ' [เติมเฉพาะวัน–เวลา คำตอบเดิมของอาจารย์คงไว้]' : ' [' + c.values.Schedule_Confirmed + (c.official ? ' · ทะเบียน ' + c.official : '') + '] ไฟล์=ส่งภายหลัง') + (c.values.Bluebooks_Per_Student ? ' · สมุด ' + c.values.Bluebooks_Per_Student : ''));
   });
   p.plan.skipped.forEach(function (s) { console.log('ข้าม ' + s.course + ' ตอน ' + s.sec + ': ' + s.reason); });
   return { changes: p.plan.changes.length, skipped: p.plan.skipped.length, plan: p.plan };
@@ -103,8 +106,11 @@ function applyStaffEntries(opts) {
     plan.changes.forEach(function (c) {
       var i = rowOf[c.sectionKey], row = t.data[i].slice();
       Object.keys(c.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = c.values[k]; });
-      row[t.idx.Status] = SIB.DONE_STATUS; row[t.idx.Submitted_At] = n.stamp; row[t.idx.Updated_At] = n.stamp;
-      row[t.idx.Confirmed_By] = actor; row[t.idx.Confirmed_At] = n.stamp;
+      if (!c.dateOnly) {                                                        // dateOnly = ตอนที่อาจารย์ตอบเองแล้ว: ไม่แตะสถานะ/ผู้ยืนยัน/เวลาส่งเดิม
+        row[t.idx.Status] = SIB.DONE_STATUS; row[t.idx.Submitted_At] = n.stamp;
+        row[t.idx.Confirmed_By] = actor; row[t.idx.Confirmed_At] = n.stamp;
+      }
+      row[t.idx.Updated_At] = n.stamp;
       row[t.idx.Reviewed_By] = actor; row[t.idx.Reviewed_At] = n.stamp;
       row[t.idx.Review_Reason] = STF.MARK + ' ตามที่อาจารย์แจ้งทางข้อความ บันทึกโดยเจ้าหน้าที่ (' + n.stamp + ')';
       if (t.idx.Draft_Step !== undefined) row[t.idx.Draft_Step] = '7';

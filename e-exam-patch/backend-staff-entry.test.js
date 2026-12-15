@@ -103,11 +103,11 @@ T('undo: คืนแถวเดิมจากชีตสำรอง', () =>
   assert.strictEqual(JSON.stringify(rowOf(sheets, `${S}|100|1|000`)), before);
   assert.throws(() => run(ctx, `undoStaffEntries('Users')`), /ชีตสำรอง/);
 });
-T('รายการจริงใน stfEntries_: ไม่มีชื่อ/อีเมลบุคคล, 127341 ถูก hold, ไฟล์ไม่ระบุ = later', () => {
+T('รายการจริงใน stfEntries_: ไม่มีชื่อ/อีเมลบุคคล, 127341 เป็น dateOnly ไม่มี hold', () => {
   const { ctx } = mk(); const e = run(ctx, `stfEntries_()`);
   assert.ok(JSON.stringify(e).indexOf('@') < 0);
-  assert.ok(e.find(x => x.course === '127341').hold);
-  assert.strictEqual(e.filter(x => x.hold).length, 1);
+  assert.strictEqual(e.find(x => x.course === '127341').dateOnly, true);
+  assert.strictEqual(e.filter(x => x.hold).length, 0);
 });
 T('เวลาใน Schedules เป็นชนิดเวลา (getValues ได้ Date ปี 1899) ต้องอ่านจากข้อความที่แสดง → ตรงทะเบียน', () => {
   const { ctx, sheets } = mk(); run(ctx, ENTRIES);
@@ -118,4 +118,15 @@ T('เวลาใน Schedules เป็นชนิดเวลา (getValues 
   assert.strictEqual(run(ctx, `sibTime_('${'12:00'}')`), '12:00');
   assert.strictEqual(m[`${S}|400|1|000`].start, '15:30');
   assert.strictEqual(run(ctx, `sibTime_(0.5)`), '12:00'); assert.strictEqual(run(ctx, `sibTime_('3:30 PM')`), '15:30');
+});
+T('dateOnly: ตอนที่อาจารย์ตอบเองแล้วเติมเฉพาะวัน–เวลา ไม่แตะสถานะ/รูปแบบสอบ/ไฟล์/ผู้ยืนยันเดิม', () => {
+  const { ctx, sheets } = mk();
+  run(ctx, `stfEntries_ = function(){ return [{course:'100', sec:'4', date:'2027-01-23', start:'12:00', end:'14:00', dateOnly:true, note:'นัดเพิ่ม'}]; };`);
+  const before = rowOf(sheets, `${S}|100|4|000`);
+  assert.strictEqual(before.Status, 'submitted');
+  const res = run(ctx, `applyStaffEntries({apply:true, confirm:true})`); assert.strictEqual(res.saved, 1);
+  const r = rowOf(sheets, `${S}|100|4|000`);
+  assert.strictEqual(r.Requested_Exam_Date, '23/01/2027'); assert.strictEqual(r.Requested_End_Time, '14:00'); assert.strictEqual(r.Special_Instructions, 'นัดเพิ่ม');
+  for (const k of ['Status', 'Exam_Mode', 'Exam_Format', 'File_Mode', 'Confirmed_By', 'Submitted_At', 'Bluebooks_Per_Student', 'Schedule_Confirmed']) assert.strictEqual(r[k], before[k], k);
+  assert.strictEqual(r.Reviewed_By, 'admin@x.ac.th');
 });
