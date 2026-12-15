@@ -187,7 +187,7 @@ function previewAutoFill() {
   console.log(msg);
   p.plan.fills.forEach(function (f) {
     var how = f.kind === 'registrar' ? 'ตามตารางสอบทะเบียน ' + f.values.Requested_Exam_Date + ' ' + f.values.Requested_Start_Time + '-' + f.values.Requested_End_Time
-      : f.kind === 'no_exam' ? 'ไม่จัดสอบ (ไม่มีคำตอบ/ไม่มีวันทะเบียน)'
+      : f.kind === 'no_exam' ? 'ไม่จัดสอบ — ' + String(f.reasonText || '').replace(/^AUTO_FILL (ไม่จัดสอบ: )?/, '')
       : (f.kind === 'arrangement' ? 'เฉพาะการจัดสอบ ไฟล์=ส่งภายหลัง ← ' : '← ') + f.from.join(', ') + ' (ตอบเหมือนกัน ' + f.groupSize + ' ตอน · วิชานี้มี ' + f.groupsTotal + ' กลุ่มคำตอบ)';
     console.log('เติม ' + f.course + ' ' + f.label + ' ' + how);
   });
