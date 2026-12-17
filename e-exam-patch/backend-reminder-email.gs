@@ -73,8 +73,15 @@ function setupReminderSettings() {
     REM_FROM_NAME: 'ระบบ e-EXAM คณะรัฐศาสตร์และรัฐประศาสนศาสตร์ มช.',
     REM_FROM_ADDRESS: ''   // ใส่อีเมลผู้ส่งของหน่วยงาน (ต้องเป็น "Send mail as" ของบัญชีเจ้าของสคริปต์) เว้นว่าง = ระบบปฏิเสธการส่ง
   };
-  PropertiesService.getScriptProperties().setProperties(values, false);
-  console.log('ตั้งค่าแล้ว: ' + Object.keys(values).join(', '));
+  // เติมเฉพาะค่าที่ยังว่าง — ไม่เขียนทับค่าที่ตั้งไว้แล้ว (กันเผลอรันซ้ำแล้วลิงก์เว็บ/อีเมลผู้ส่งหาย) และไม่ตั้งค่าว่างทับของเดิม
+  var props = PropertiesService.getScriptProperties(), set = {}, kept = [];
+  Object.keys(values).forEach(function (k) {
+    var cur = props.getProperty(k);
+    if (cur !== null && cur !== undefined && cur !== '') kept.push(k);
+    else if (values[k] !== '') set[k] = values[k];
+  });
+  if (Object.keys(set).length) props.setProperties(set, false);
+  console.log('ตั้งค่าใหม่: ' + (Object.keys(set).join(', ') || '(ไม่มี)') + ' · คงค่าเดิม: ' + (kept.join(', ') || '(ไม่มี)'));
 }
 
 /* =====================================================================

@@ -234,3 +234,12 @@ T('อาจารย์ใหม่ (REM_ASK_SCHEDULE): กล่องขอ�
   assert(!out.b.html.includes('ขอความอนุเคราะห์') && out.b.html.includes('ตัดออก ไม่มีการจัดการสอบ') && !out.b.subj.includes('ขอความอนุเคราะห์'));
   assert(out.pv.includes('ขอข้อมูลการสอบ (REM_ASK_SCHEDULE) 1 คน'));
 });
+
+T('setupReminderSettings: ไม่เขียนทับค่าที่ตั้งไว้แล้ว และไม่ตั้งค่าว่างทับ (กันเผลอรันซ้ำ)', () => {
+  const m = mk({ props: { REM_APP_URL: 'https://real/exec', REM_FROM_ADDRESS: 'dept@x.ac.th', REM_FROM_NAME: 'ชื่อเดิม' } });
+  run(m.ctx, 'setupReminderSettings()');
+  assert.deepStrictEqual([m.props.REM_APP_URL, m.props.REM_FROM_ADDRESS, m.props.REM_FROM_NAME], ['https://real/exec', 'dept@x.ac.th', 'ชื่อเดิม']);
+  assert.strictEqual(m.props.REM_ROUND_NAME, 'กลางภาค 2/2569');                  // ค่าที่ยังไม่เคยตั้ง จึงเติมให้
+  const e = mk({ props: {} }); run(e.ctx, 'setupReminderSettings()');
+  assert(!('REM_FROM_ADDRESS' in e.props));                                      // ค่าว่างไม่ถูกตั้ง
+});
