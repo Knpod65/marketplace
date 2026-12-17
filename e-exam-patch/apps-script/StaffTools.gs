@@ -242,7 +242,7 @@ function applyAutoFillFromSiblings(opts) {
     // 2) เขียนทีละแถว (เฉพาะแถวที่แก้)
     plan.fills.forEach(function (f) {
       var i = rowOf[f.sectionKey], row = t.data[i].slice();
-      Object.keys(f.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = f.values[k]; });
+      Object.keys(f.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = k === 'Requested_Exam_Date' ? sibDateCell_(f.values[k]) : f.values[k]; });
       row[t.idx.Status] = SIB.DONE_STATUS; row[t.idx.Submitted_At] = n.stamp; row[t.idx.Updated_At] = n.stamp;
       row[t.idx.Reviewed_By] = AF.MARK_BY; row[t.idx.Reviewed_At] = n.stamp;
       row[t.idx.Review_Reason] = (f.reasonText || ('AUTO_FILL จาก ' + f.from.join(', '))) + ' (' + n.stamp + ')';
@@ -390,7 +390,7 @@ function applyStaffEntries(opts) {
     plan.changes.forEach(function (c, k) { bk.getRange(2 + k, 1, 1, t.width).setValues([t.data[rowOf[c.sectionKey]]]); });
     plan.changes.forEach(function (c) {
       var i = rowOf[c.sectionKey], row = t.data[i].slice();
-      Object.keys(c.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = c.values[k]; });
+      Object.keys(c.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = k === 'Requested_Exam_Date' ? sibDateCell_(c.values[k]) : c.values[k]; });
       if (!c.dateOnly) {                                                        // dateOnly = ตอนที่อาจารย์ตอบเองแล้ว: ไม่แตะสถานะ/ผู้ยืนยัน/เวลาส่งเดิม
         row[t.idx.Status] = SIB.DONE_STATUS; row[t.idx.Submitted_At] = n.stamp;
         row[t.idx.Confirmed_By] = actor; row[t.idx.Confirmed_At] = n.stamp;

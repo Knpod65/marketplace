@@ -96,6 +96,17 @@ function sibLower_(v) { return sibStr_(v).toLowerCase(); }
 function sibNum_(v) { var s = sibStr_(v).replace(/^0+(?=\d)/, ''); return s === '' ? '0' : s; }
 
 /** รับ Date / 'dd/mm/yyyy' / 'yyyy-mm-dd' → 'yyyy-mm-dd' (ว่าง = ''). ไม่เดาถ้ารูปแบบไม่รู้จัก */
+/**
+ * ค่าที่จะเขียนลงช่องวันที่ในชีต: "dd/mm/yyyy" → Date จริง
+ * (ชีตที่ตั้ง locale เป็นสหรัฐอเมริกาจะไม่แปลง "23/01/2027" ให้เอง ค่าจึงเป็นข้อความ แล้วหน้าเว็บส่งกลับไปบันทึกไม่ผ่านเพราะรูปแบบวันไม่ใช่ yyyy-mm-dd)
+ */
+function sibDateCell_(v) {
+  var m = String(v === null || v === undefined ? '' : v).trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return v;
+  var d = new Date(+m[3], +m[2] - 1, +m[1]);
+  return d.getFullYear() === +m[3] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[1] ? d : v;
+}
+
 function sibDate_(v) {
   if (v === null || v === undefined || v === '') return '';
   if (Object.prototype.toString.call(v) === '[object Date]') {

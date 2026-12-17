@@ -16,6 +16,7 @@ const HEAD = ['Section_Key', 'Session_ID', 'Course_Code', 'Sec', 'Lab', 'Course_
   'Special_Instructions', 'File_Mode', 'Shared_With_Sections', 'Exam_Question_Type', 'Answer_Sheets_Needed', 'Spare_Percent'];
 const S = '2/2569-MID';
 const R = (c, sec, st, email, x = {}) => Object.assign({ Section_Key: `${S}|${c}|${sec}|000`, Session_ID: S, Course_Code: c, Sec: sec, Lab: '0', Course_Title: 'T' + c, Status: st, Responsible_Email: email, Confirmed_By: 'system:auto-single-instructor', Student_Notes: 'โน้ตนักศึกษา-' + sec }, x);
+const DMY = v => Object.prototype.toString.call(v) === '[object Date]' ? String(v.getDate()).padStart(2, '0') + '/' + String(v.getMonth() + 1).padStart(2, '0') + '/' + v.getFullYear() : 'NOT-DATE:' + v;   // ช่องวันที่ในชีตต้องเป็น Date จริง ไม่ใช่ข้อความ
 const CUSTOM = { Exam_Mode: 'central', Exam_Format: 'central', Schedule_Confirmed: 'เลือกวัน/เวลาเอง', Requested_Exam_Date: '18/01/2027', Requested_Start_Time: '12:00', Requested_End_Time: '15:00', File_Mode: 'self', Bluebooks_Per_Student: '40' };
 const NOEXAM = { Exam_Mode: 'no_exam', Exam_Format: 'no_exam' };
 const DONE = (x) => Object.assign({ Submitted_At: '05/12/2026 10:00', Draft_Step: '7' }, x);
@@ -107,7 +108,7 @@ T('เติมจริง: เขียนคำตอบ+เครื่อ�
   assert.deepStrictEqual([f.Status, f.Exam_Mode, f.Submitted_At, f.Reviewed_By, f.Draft_Step], ['submitted', 'no_exam', '13/12/2026 13:00', 'system:auto-fill-from-siblings', '7']);
   assert(f.Review_Reason.startsWith('AUTO_FILL จาก ตอน 2, ตอน 3'));
   assert.deepStrictEqual([f.Responsible_Email, f.Student_Notes, f.Confirmed_By, f.Section_Key], [o100.Responsible_Email, o100.Student_Notes, o100.Confirmed_By, o100.Section_Key]);
-  const c7 = rowOf(sheets, `${S}|700|1|000`); assert.deepStrictEqual([c7.Requested_Exam_Date, c7.Requested_Start_Time, c7.File_Mode, c7.Bluebooks_Per_Student], ['18/01/2027', '12:00', 'self', '40']);
+  const c7 = rowOf(sheets, `${S}|700|1|000`); assert.deepStrictEqual([DMY(c7.Requested_Exam_Date), c7.Requested_Start_Time, c7.File_Mode, c7.Bluebooks_Per_Student], ['18/01/2027', '12:00', 'self', '40']);
   assert.deepStrictEqual(rowOf(sheets, `${S}|200|1|000`), o200);                                                       // ตอนที่ข้ามไม่ถูกแตะ
   assert.strictEqual(rowOf(sheets, `${S}|100|2|000`).Reviewed_By, '');                                                 // ตอนที่ส่งแล้วไม่ถูกแตะ
   const bk = sheets.AutoFillBackup_20261213_1300; assert.strictEqual(bk.getLastRow(), 1 + 7); assert.strictEqual(bk.cells['2,7'], 'confirmed');

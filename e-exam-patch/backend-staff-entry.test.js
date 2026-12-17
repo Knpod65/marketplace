@@ -16,6 +16,7 @@ const HEAD = ['Section_Key', 'Session_ID', 'Course_Code', 'Sec', 'Lab', 'Course_
   'Special_Instructions', 'File_Mode', 'Shared_With_Sections', 'Exam_Question_Type', 'Answer_Sheets_Needed', 'Spare_Percent'];
 const S = '2/2569-MID';
 const R = (c, sec, st, email, x = {}) => Object.assign({ Section_Key: `${S}|${c}|${sec}|000`, Session_ID: S, Course_Code: c, Sec: sec, Lab: '0', Course_Title: 'T' + c, Status: st, Responsible_Email: email, Confirmed_By: 'system:auto-single-instructor', Student_Notes: 'โน้ตนักศึกษา-' + sec }, x);
+const DMY = v => Object.prototype.toString.call(v) === '[object Date]' ? String(v.getDate()).padStart(2, '0') + '/' + String(v.getMonth() + 1).padStart(2, '0') + '/' + v.getFullYear() : 'NOT-DATE:' + v;   // ช่องวันที่ในชีตต้องเป็น Date จริง ไม่ใช่ข้อความ
 const CUSTOM = { Exam_Mode: 'central', Exam_Format: 'central', Schedule_Confirmed: 'เลือกวัน/เวลาเอง', Requested_Exam_Date: '18/01/2027', Requested_Start_Time: '12:00', Requested_End_Time: '15:00', File_Mode: 'self', Bluebooks_Per_Student: '40' };
 const NOEXAM = { Exam_Mode: 'no_exam', Exam_Format: 'no_exam' };
 const DONE = (x) => Object.assign({ Submitted_At: '05/12/2026 10:00', Draft_Step: '7' }, x);
@@ -126,7 +127,7 @@ T('dateOnly: ตอนที่อาจารย์ตอบเองแล้�
   assert.strictEqual(before.Status, 'submitted');
   const res = run(ctx, `applyStaffEntries({apply:true, confirm:true})`); assert.strictEqual(res.saved, 1);
   const r = rowOf(sheets, `${S}|100|4|000`);
-  assert.strictEqual(r.Requested_Exam_Date, '23/01/2027'); assert.strictEqual(r.Requested_End_Time, '14:00'); assert.strictEqual(r.Special_Instructions, 'นัดเพิ่ม');
+  assert.strictEqual(DMY(r.Requested_Exam_Date), '23/01/2027'); assert.strictEqual(r.Requested_End_Time, '14:00'); assert.strictEqual(r.Special_Instructions, 'นัดเพิ่ม');
   for (const k of ['Status', 'Exam_Mode', 'Exam_Format', 'File_Mode', 'Confirmed_By', 'Submitted_At', 'Bluebooks_Per_Student', 'Schedule_Confirmed']) assert.strictEqual(r[k], before[k], k);
   assert.strictEqual(r.Reviewed_By, 'admin@x.ac.th');
 });

@@ -105,7 +105,7 @@ function applyStaffEntries(opts) {
     plan.changes.forEach(function (c, k) { bk.getRange(2 + k, 1, 1, t.width).setValues([t.data[rowOf[c.sectionKey]]]); });
     plan.changes.forEach(function (c) {
       var i = rowOf[c.sectionKey], row = t.data[i].slice();
-      Object.keys(c.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = c.values[k]; });
+      Object.keys(c.values).forEach(function (k) { if (t.idx[k] !== undefined) row[t.idx[k]] = k === 'Requested_Exam_Date' ? sibDateCell_(c.values[k]) : c.values[k]; });
       if (!c.dateOnly) {                                                        // dateOnly = ตอนที่อาจารย์ตอบเองแล้ว: ไม่แตะสถานะ/ผู้ยืนยัน/เวลาส่งเดิม
         row[t.idx.Status] = SIB.DONE_STATUS; row[t.idx.Submitted_At] = n.stamp;
         row[t.idx.Confirmed_By] = actor; row[t.idx.Confirmed_At] = n.stamp;
