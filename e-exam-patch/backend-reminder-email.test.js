@@ -70,10 +70,10 @@ T('HTML: 2 กล่อง (ข้อมูลทุกตอน + สรุป�
   const { ctx } = mk({ props: PROPS }); ctx.ROWS = DATA;
   const html = run(ctx, `(function(){ var plan = remPlan_(), st = remEffective_(remSettings_(), plan), rep = remBuildReport_(plan.rows, '${S}', 'worrapong.t@cmu.ac.th', plan.files); return remRenderHtml_(rep, st, remCtx_('worrapong.t@cmu.ac.th', plan, '10/12/2026 13:00 น.')); })()`);
   ['ข้อมูลการสอบของท่านในระบบ (4 ตอน)', 'สรุปไฟล์ข้อสอบ', 'ขอความร่วมมือท่านตรวจสอบข้อมูลการสอบ', 'เฉพาะตอนวิชาที่เลือกสอบกลางภาคตามตาราง (สอบ central) เท่านั้น',
-   'ไม่ใช่วัน–เวลาสอบ', 'ภายใน <b>29 ธันวาคม 2569 เวลา 23:59 น.</b>', 'ตัวหนังสือสีแดง', 'ตอน 4</b> ยังไม่ได้กรอกข้อมูล', 'ยังไม่ได้แนบไฟล์ข้อสอบ',
+   'ไม่ใช่วัน–เวลาสอบ', 'ภายใน <b>29 ธันวาคม 2569 เวลา 23:59 น.</b>', '<s><b>ตอน 4</b></s> <b>ตัดออก ไม่มีการจัดการสอบ</b> เนื่องจากไม่มีการกรอกข้อมูล', 'ท่านแนบไฟล์ข้อสอบครบทุกตอนที่ต้องส่งแล้ว',
    'href="https://script.google.com/macros/s/TEST/exec"', 'เข้าสู่ระบบ e-EXAM', 'หากต้องการเปลี่ยนแปลงข้อมูลส่วนใด หรือพบปัญหาเกี่ยวกับระบบ สามารถติดต่อได้ที่อีเมล <a href="mailto:atikant.s@cmu.ac.th"',
    "TH Sarabun New"].forEach(p => assert(html.includes(p), 'missing: ' + p));
-  ['ภาพรวมของท่าน', 'ใครเป็นผู้กรอกข้อมูล', 'นับถอยหลัง', 'โปรดทราบ', 'ระบบจะใช้ข้อมูลตามตอนอื่น', 'ตอนที่กรอกเรียบร้อยแล้ว', 'ตอนที่ยังไม่ได้กรอก (', 'Noto Sans Thai'].forEach(p => assert(!html.includes(p), 'ต้องไม่มี: ' + p));
+  ['ตัวหนังสือสีแดง', 'ข้อมูลที่ระบบเห็น ณ', 'ภาพรวมของท่าน', 'ใครเป็นผู้กรอกข้อมูล', 'นับถอยหลัง', 'โปรดทราบ', 'ระบบจะใช้ข้อมูลตามตอนอื่น', 'ตอนที่กรอกเรียบร้อยแล้ว', 'ตอนที่ยังไม่ได้กรอก (', 'Noto Sans Thai'].forEach(p => assert(!html.includes(p), 'ต้องไม่มี: ' + p));
   assert(!html.includes('<script>') && html.includes('&lt;script&gt;'), 'ต้อง escape ชื่อวิชา');
   assert(html.includes('role="presentation"') && html.includes('text-align:left') && html.includes('align="left"') && !/<(div|p)[^>]*float/.test(html));
   assert(!/pojjana|thitiwut|udomchoke|panom/.test(html), 'ห้ามเห็นอีเมล/ตัวตนของผู้ตอบตอนอื่น');
@@ -100,14 +100,14 @@ T('ส่ง: ต้องตั้งลิงก์/วันครบกำ�
   const r1 = run(m.ctx, 'sendRemindersToAll({confirm:true})');
   assert.deepStrictEqual([r1.sent, r1.failed, m.mails.length], [8, 0, 8]);
   const w = m.mails.find(x => x.to === 'worrapong.t@cmu.ac.th');
-  assert(w.replyTo === 'atikant.s@cmu.ac.th' && w.htmlBody.includes('อาจารย์ <b>ผศ.ดร.วรพงศ์ ตระการศิรินนท์</b>') && w.body.includes('ติดต่อได้ที่ atikant.s@cmu.ac.th') && w.subject.includes('ท่านยังไม่ได้แนบไฟล์ 2 ตอน') && !w.body.includes('โปรดทราบ'));
+  assert(w.replyTo === 'atikant.s@cmu.ac.th' && w.htmlBody.includes('อาจารย์ <b>ผศ.ดร.วรพงศ์ ตระการศิรินนท์</b>') && w.body.includes('ติดต่อได้ที่ atikant.s@cmu.ac.th') && w.subject.includes('ขอความร่วมมือตรวจสอบข้อมูลการสอบ') && w.body.includes('~~ตอน 4~~ ตัดออก ไม่มีการจัดการสอบ') && !w.body.includes('โปรดทราบ'));
   const r2 = run(m.ctx, 'sendRemindersToAll({confirm:true})'); assert.strictEqual(r2.sent, 0); assert.strictEqual(m.mails.length, 8);          // ส่งซ้ำไม่ได้
   assert.strictEqual(run(m.ctx, 'sendRemindersToAll({confirm:true, force:true})').sent, 8);
   assert.strictEqual(m.sheets.Audit_Log.cells[m.sheets.Audit_Log.last + ',3'], 'reminders_sent');
 });
 T('ส่ง: เฉพาะที่ค้าง / โควตาไม่พอ / ผู้รับบางคนล้มเหลวต้องไม่หยุดคนอื่น และไม่บันทึกว่าส่งแล้ว', () => {
   const a = mk({ props: PROPS }); const ra = run(a.ctx, 'sendRemindersToAll({confirm:true, onlyPending:true})');
-  assert.strictEqual(ra.sent, 5);                                           // ต้องดำเนินการ 5 คน: worrapong, panom, sirada, benj (ยังไม่กรอก) + wanpat (ยังไม่แนบไฟล์) · อีก 3 คนเป็นตอนไม่มีสอบ
+  assert.strictEqual(ra.sent, 5);                                           // ต้องดำเนินการ 5 คน: worrapong, panom, sirada, benj (มีตอนที่ไม่ได้กรอก) + wanpat (ยังไม่แนบไฟล์) · อีก 3 คนเป็นตอนไม่มีสอบ
   const b = mk({ props: PROPS, quota: 3 }); assert.throws(() => run(b.ctx, 'sendRemindersToAll({confirm:true})'), /โควตาอีเมลวันนี้ไม่พอ/);
   const c = mk({ props: PROPS, failFor: 'sirada@cmu.ac.th' }); const rc = run(c.ctx, 'sendRemindersToAll({confirm:true})');
   assert.deepStrictEqual([rc.sent, rc.failed, rc.failedEmails], [7, 1, ['sirada@cmu.ac.th']]);
@@ -192,19 +192,19 @@ T('สถานะไฟล์: อัปแล้ว / ไม่ต้องอ
   const c = rep.fileCourses[0];
   assert.deepStrictEqual(c.uploaded.map(x => x.label), ['ตอน 1']);
   assert.deepStrictEqual(c.exempt.map(x => x.label), ['ตอน 3', 'ตอน 4']);
-  assert.deepStrictEqual(c.missing.map(x => x.label), ['ตอน 2', 'ตอน 6', 'ตอน 7']);
-  assert.deepStrictEqual(rep.fileCounts, { uploaded: 1, exempt: 2, missing: 3 });
+  assert.deepStrictEqual(c.missing.map(x => x.label), ['ตอน 2', 'ตอน 7']);                  // ตอน 6 ไม่ได้กรอก = ตัดออก ไม่นับเป็นไฟล์ค้าง
+  assert.deepStrictEqual(rep.fileCounts, { uploaded: 1, exempt: 2, missing: 2 });
 });
 T('HTML: กล่องข้อมูลทุกตอนแสดงสีแดงเมื่อระบบกรอกให้/ยังไม่กรอก, กล่องไฟล์แยกตามตอน, ไม่มีกล่องนับถอยหลัง (เหลือ 19 วัน)', () => {
   const m = mk({ props: PROPS }); m.ctx.ROWS = MIX;
   const out = run(m.ctx, `(function(){ var plan = remPlan_(); var rep = remBuildReport_(ROWS, '${S}', 'mix@cmu.ac.th', {}); var st = remEffective_(remSettings_(), plan); var ctx = remCtx_('mix@cmu.ac.th', plan, 'x'); return {html: remRenderHtml_(rep, st, ctx), text: remRenderText_(rep, st, ctx), left: plan.filesDaysLeft, dl: plan.filesDeadlineText}; })()`);
   assert.strictEqual(out.left, 19); assert(out.dl.includes('29 ธันวาคม 2569'));
-  for (const t of ['ข้อมูลการสอบของท่านในระบบ (7 ตอน)', 'ระบบกรอกให้ จาก ตอน 1', 'เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง', 'ตอน 6</b> ยังไม่ได้กรอกข้อมูล', 'สรุปไฟล์ข้อสอบ', 'ยังไม่ได้แนบไฟล์ (']) assert(out.html.includes(t), t);
+  for (const t of ['ข้อมูลการสอบของท่านในระบบ (7 ตอน)', 'ระบบกรอกให้ จาก ตอน 1', 'เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง', '<s><b>ตอน 6</b></s> <b>ตัดออก ไม่มีการจัดการสอบ</b>', 'สรุปไฟล์ข้อสอบ', 'ยังไม่ได้แนบไฟล์ (']) assert(out.html.includes(t), t);
   assert(/color:#c0211a;">• <b>ตอน 2<\/b> \(.*ระบบกรอกให้ จาก ตอน 1/.test(out.html), 'บรรทัดที่ระบบกรอกให้ต้องเป็นสีแดง');
   assert(!/color:#c0211a;">• <b>ตอน 1<\/b>/.test(out.html), 'ตอนที่อาจารย์กรอกเองต้องไม่เป็นสีแดง');
   assert(!out.html.includes('นับถอยหลัง') && !out.html.includes('ตอน 5</b> ยังไม่ได้แนบ'));
   assert(out.html.includes('(ไม่มีสอบ)') || out.html.includes('ไม่มีสอบ'));
-  assert(out.text.includes('! ตอน 2') && out.text.includes('ระบบกรอกให้ จาก ตอน 1') && out.text.includes('! ตอน 6: ยังไม่ได้กรอกข้อมูล') && out.text.includes('[สรุปไฟล์ข้อสอบ]'));
+  assert(out.text.includes('! ตอน 2') && out.text.includes('ระบบกรอกให้ จาก ตอน 1') && out.text.includes('! ~~ตอน 6~~ ตัดออก ไม่มีการจัดการสอบ เนื่องจากไม่มีการกรอกข้อมูล') && out.text.includes('[สรุปไฟล์ข้อสอบ]'));
 });
 T('ข้ามตอนที่ปิด (Section_Exclusions) และตอนที่พักไว้ (REM_HOLD): ไม่เป็นผู้รับ ไม่อยู่ในรายงาน', () => {
   const m = mk({ props: PROPS });

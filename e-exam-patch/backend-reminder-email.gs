@@ -233,17 +233,16 @@ function remFillSummary_(c) {
 
 /**
  * สถานะไฟล์ข้อสอบรายตอน: uploaded | exempt(นำมาเอง/ใช้ร่วม) | missing
- * นับเฉพาะตอนที่เป็นสอบกลางตามตาราง (central) เพราะช่วงส่งไฟล์ระบบให้แนบ/แก้ได้เฉพาะตอนเหล่านี้ (ข้ามตอนที่ไม่มีสอบด้วย)
+ * นับเฉพาะตอนที่เป็นสอบกลางตามตาราง (central) และกรอกข้อมูลแล้ว เพราะช่วงส่งไฟล์ระบบให้แนบ/แก้ได้เฉพาะตอนเหล่านี้ (ข้ามตอนที่ไม่มีสอบ และตอนที่ไม่ได้กรอกซึ่งถูกตัดออกด้วย)
  */
 function remFileSummary_(mine, files, byCourse) {
   var counts = { uploaded: 0, exempt: 0, missing: 0 };
-  var list = mine.filter(function (r) { return sibStr_(r.Exam_Mode) !== 'no_exam' && remIsCentral_(r); });
+  var list = mine.filter(function (r) { return sibStr_(r.Exam_Mode) !== 'no_exam' && sibStr_(r.Status) === SIB.DONE_STATUS && remIsCentral_(r); });   // ตอนที่ไม่ได้กรอกถูกตัดออก จึงไม่นับเป็นไฟล์ค้าง
   var courses = byCourse(list, function (c) {
     var o = { code: c.code, title: c.title, uploaded: [], exempt: [], missing: [] };
     c.rows.forEach(function (r) {
       var label = sibLabel_(r), d = sibDto_(r), n = files[sibStr_(r.Section_Key)] || d.fileCount || 0;
-      if (sibStr_(r.Status) !== SIB.DONE_STATUS) { o.missing.push({ label: label, note: 'ยังไม่ได้กรอกข้อมูล' }); counts.missing++; }
-      else if (n > 0) { o.uploaded.push({ label: label, note: n + ' ไฟล์' }); counts.uploaded++; }
+      if (n > 0) { o.uploaded.push({ label: label, note: n + ' ไฟล์' }); counts.uploaded++; }
       else if (d.fileMode === 'self') { o.exempt.push({ label: label, note: 'อาจารย์นำข้อสอบมาเอง' }); counts.exempt++; }
       else if (d.fileMode === 'shared') { o.exempt.push({ label: label, note: 'ใช้ข้อสอบร่วมกับตอน ' + (d.sharedSections || '-') }); counts.exempt++; }
       else { o.missing.push({ label: label, note: d.fileMode === 'later' ? 'เลือกส่งภายหลัง' : 'ยังไม่ได้ระบุวิธีส่ง' }); counts.missing++; }
@@ -394,7 +393,7 @@ function remSectionsBoxHtml_(rep) {
     return c.groups.map(function (g) {
       var labels = '<b>' + remEsc_(g.labels.join(', ')) + '</b>';
       if (g.src.kind === 'pending')
-        return '<div style="margin:2px 0 2px 12px;color:#c0211a;">• ' + labels + ' ยังไม่ได้กรอกข้อมูล</div>';
+        return '<div style="margin:2px 0 2px 12px;color:#c0211a;">• <s>' + labels + '</s> <b>ตัดออก ไม่มีการจัดการสอบ</b> เนื่องจากไม่มีการกรอกข้อมูล</div>';
       var detail = g.parts.map(remEsc_).join(' · ');
       if (g.src.kind === 'system')
         return '<div style="margin:2px 0 2px 12px;color:#c0211a;">• ' + labels + ' (' + detail + ') — <b>' + remEsc_(remSystemFillText_(g.src.ref)) + '</b></div>';
@@ -424,14 +423,13 @@ function remFileBoxHtml_(rep) {
 }
 
 function remRenderHtml_(rep, st, ctx) {
-  var name = remEsc_(ctx.name || rep.email), nowText = remEsc_(ctx.nowText || '');
+  var name = remEsc_(ctx.name || rep.email);
   var url = remEsc_(st.appUrl || '#');
   var round = remEsc_(st.roundName || '');
   var filesDeadline = remEsc_(ctx.filesDeadlineText || '');
   var contact = remEsc_(st.contactEmail);
 
   var box1 = remBox_('#33518c', '#f3f6fc', 'ข้อมูลการสอบของท่านในระบบ (' + rep.total + ' ตอน)',
-    '<div style="color:#4b556b;font-size:16px;margin:0 0 8px;">ข้อมูลที่ระบบเห็น ณ ' + nowText + ' · <span style="color:#c0211a;font-weight:bold;">ตัวหนังสือสีแดง</span> คือส่วนที่ระบบกรอกให้ตามตอนอื่นในวิชาเดียวกัน (กรณีที่ยังไม่ได้กรอก) หรือยังไม่ได้กรอก — โปรดตรวจสอบ</div>' +
     remSectionsBoxHtml_(rep));
   var box2 = remBox_('#0f7b8a', '#eefafb', 'สรุปไฟล์ข้อสอบ', remFileBoxHtml_(rep));
 
@@ -471,12 +469,12 @@ function remRenderText_(rep, st, ctx) {
   L.push('ขณะนี้ระบบเปิดให้ส่งไฟล์ข้อสอบและกรอก/แก้ไขข้อมูลส่วนอื่นที่ไม่ใช่วัน–เวลาสอบ (เช่น สมุดคำตอบ กระดาษ A4 เปล่า หมายเหตุ) ได้ ' +
          'เฉพาะตอนวิชาที่เลือกสอบกลางภาคตามตาราง (สอบ central) เท่านั้น' + (ctx.filesDeadlineText ? ' ภายใน ' + ctx.filesDeadlineText : ''));
   L.push('');
-  L.push('[ข้อมูลการสอบของท่านในระบบ: ' + rep.total + ' ตอน]  (ณ ' + (ctx.nowText || '') + ' · "!" = ระบบกรอกให้ตามตอนอื่น หรือยังไม่ได้กรอก)');
+  L.push('[ข้อมูลการสอบของท่านในระบบ: ' + rep.total + ' ตอน]');
   rep.sectionCourses.forEach(function (c) {
     L.push(c.code + ' ' + c.title);
     c.groups.forEach(function (g) {
       var labels = g.labels.join(', ');
-      if (g.src.kind === 'pending') L.push('  ! ' + labels + ': ยังไม่ได้กรอกข้อมูล');
+      if (g.src.kind === 'pending') L.push('  ! ~~' + labels + '~~ ตัดออก ไม่มีการจัดการสอบ เนื่องจากไม่มีการกรอกข้อมูล');
       else if (g.src.kind === 'system') L.push('  ! ' + labels + ' (' + g.parts.join(' · ') + ') — ' + remSystemFillText_(g.src.ref));
       else L.push('  - ' + labels + ' (' + g.parts.join(' · ') + ')' + (g.src.kind === 'staff' ? ' — เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง' : ''));
     });
