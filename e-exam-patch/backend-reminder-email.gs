@@ -175,9 +175,40 @@ function remBuildReport_(rows, sessionId, email, files) {
 
   var fillCourses = byCourse(done, function (c) { return remFillSummary_(c); });
   var fileInfo = remFileSummary_(mine, files, byCourse);
+  var sectionCourses = byCourse(mine, function (c) { return remSectionSummary_(c); });
   return { email: me, total: mine.length, doneCount: done.length, pendingCount: pending.length, doneCourses: doneCourses, pendingCourses: pendingCourses,
-           fillCourses: fillCourses, fileCourses: fileInfo.courses, fileCounts: fileInfo.counts };
+           fillCourses: fillCourses, fileCourses: fileInfo.courses, fileCounts: fileInfo.counts, fileCourseCounts: fileInfo.courseCounts, sectionCourses: sectionCourses };
 }
+
+/**
+ * ข้อมูลของทุกตอนในวิชาเดียวกัน (ทั้งที่กรอกแล้วและยังไม่กรอก) จัดกลุ่มตอนที่ข้อมูลและที่มาเหมือนกัน
+ * src: instructor | staff | system(+ref) | pending — ใช้แสดงข้อความสีแดงเมื่อระบบกรอกให้หรือยังไม่ได้กรอก
+ */
+function remSectionSummary_(c) {
+  var entries = c.rows.map(function (r) {
+    var pend = sibStr_(r.Status) !== SIB.DONE_STATUS;
+    var src = pend ? { kind: 'pending', ref: '' } : remFillSource_(r);
+    return { label: sibLabel_(r), parts: pend ? [] : remAnswerParts_(sibDto_(r)), src: src };
+  });
+  var groups = [], idx = {};
+  entries.forEach(function (e) {
+    var key = JSON.stringify([e.parts, e.src.kind, e.src.ref]);
+    if (idx[key] === undefined) { idx[key] = groups.length; groups.push({ labels: [], parts: e.parts, src: e.src }); }
+    groups[idx[key]].labels.push(e.label);
+  });
+  return { code: c.code, title: c.title, groups: groups };
+}
+
+/** ตอนนี้นับเป็นสอบกลางตามตาราง (central) หรือไม่ — ตรงกับ isCentralMode_ ของหลังบ้านที่คุมสิทธิ์แก้ไขในช่วงส่งไฟล์ */
+function remIsCentral_(r) {
+  var mode = sibStr_(r.Exam_Mode);
+  if (mode) return mode === 'central';
+  var fmt = sibStr_(r.Exam_Format);
+  return fmt === '' || fmt === 'central';
+}
+
+/** ต้องการให้อาจารย์ดำเนินการอะไรอยู่ไหม: ยังไม่ได้กรอก หรือยังไม่ได้แนบไฟล์ */
+function remNeedsAction_(rep) { return rep.pendingCount > 0 || (rep.fileCounts && rep.fileCounts.missing > 0); }
 
 /** ที่มาของคำตอบ: instructor | staff | system(+อ้างอิง) — ดูจาก Reviewed_By / Review_Reason ที่ auto-fill และ staff-entry ลงไว้ */
 function remFillSource_(r) {
@@ -200,10 +231,13 @@ function remFillSummary_(c) {
   return out;
 }
 
-/** สถานะไฟล์ข้อสอบรายตอน (ข้ามตอนที่ไม่มีสอบ): uploaded | exempt(นำมาเอง/ใช้ร่วม) | missing */
+/**
+ * สถานะไฟล์ข้อสอบรายตอน: uploaded | exempt(นำมาเอง/ใช้ร่วม) | missing
+ * นับเฉพาะตอนที่เป็นสอบกลางตามตาราง (central) เพราะช่วงส่งไฟล์ระบบให้แนบ/แก้ได้เฉพาะตอนเหล่านี้ (ข้ามตอนที่ไม่มีสอบด้วย)
+ */
 function remFileSummary_(mine, files, byCourse) {
   var counts = { uploaded: 0, exempt: 0, missing: 0 };
-  var list = mine.filter(function (r) { return sibStr_(r.Exam_Mode) !== 'no_exam'; });
+  var list = mine.filter(function (r) { return sibStr_(r.Exam_Mode) !== 'no_exam' && remIsCentral_(r); });
   var courses = byCourse(list, function (c) {
     var o = { code: c.code, title: c.title, uploaded: [], exempt: [], missing: [] };
     c.rows.forEach(function (r) {
@@ -216,7 +250,8 @@ function remFileSummary_(mine, files, byCourse) {
     });
     return o;
   });
-  return { courses: courses, counts: counts };
+  var courseCounts = { total: courses.length, missing: courses.filter(function (c) { return c.missing.length > 0; }).length };
+  return { courses: courses, counts: counts, courseCounts: courseCounts };
 }
 
 /** ตอนที่ต้องข้าม: ปิดแล้ว (Section_Exclusions Active) หรือพักไว้ (hold) — ใช้ตัดออกทั้งผู้รับและรายงาน */
@@ -320,19 +355,20 @@ function remFilesLeftText_(ctx) {
 
 function remSubject_(rep, st, ctx) {
   var round = st.roundName ? ' ' + st.roundName : '';
-  return rep.pendingCount > 0
-    ? '[e-EXAM] สรุปข้อมูลสอบ' + round + ': ท่านยังค้าง ' + rep.pendingCount + ' ตอน' + (ctx && ctx.pendingDays > 0 ? ' (ค้างมา ' + ctx.pendingDays + ' วัน' : ' (') +
-        (st.deadlineText ? (ctx && ctx.pendingDays > 0 ? ', ' : '') + 'ครบกำหนด ' + st.deadlineText : '') + ')'
-    : '[e-EXAM] สรุปข้อมูลสอบ' + round + ': ท่านกรอกครบทุกตอนแล้ว';
+  var miss = rep.fileCounts ? rep.fileCounts.missing : 0;
+  return miss > 0
+    ? '[e-EXAM] ขอความร่วมมือส่งไฟล์ข้อสอบ' + round + ': ท่านยังไม่ได้แนบไฟล์ ' + miss + ' ตอน'
+    : '[e-EXAM] ขอความร่วมมือตรวจสอบข้อมูลการสอบ' + round;
 }
 
 /* ---------- HTML (อีเมลควรใช้ตาราง + inline style เพื่อให้จัดตำแหน่งตรงทุกโปรแกรมอีเมล) ---------- */
-var REM_FONT = "font-family:'Noto Sans Thai',Sarabun,Tahoma,Arial,sans-serif;";
+/* TH Sarabun ตัวเล็กกว่าฟอนต์ทั่วไป จึงใช้ขนาดตัวอักษรใหญ่ขึ้น (หลัก 18px) — โปรแกรมอีเมลจะแสดงได้เมื่อเครื่องผู้รับมีฟอนต์นี้ ไม่มีจะใช้ Tahoma แทน */
+var REM_FONT = "font-family:'TH Sarabun New','TH SarabunPSK','THSarabunNew','Sarabun',Tahoma,Arial,sans-serif;";
 
 function remBox_(color, bg, title, innerHtml) {
   return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;border:1px solid ' + color + ';border-left:6px solid ' + color + ';border-radius:10px;background:' + bg + ';">' +
-    '<tr><td align="left" style="padding:14px 16px;' + REM_FONT + 'font-size:15px;line-height:1.6;color:#1c2333;text-align:left;">' +
-    '<div style="font-size:16px;font-weight:bold;margin:0 0 8px;color:#1c2333;">' + title + '</div>' + innerHtml + '</td></tr></table>';
+    '<tr><td align="left" style="padding:14px 16px;' + REM_FONT + 'font-size:18px;line-height:1.5;color:#1c2333;text-align:left;">' +
+    '<div style="font-size:21px;font-weight:bold;margin:0 0 8px;color:#1c2333;">' + title + '</div>' + innerHtml + '</td></tr></table>';
 }
 function remGap_() { return '<tr><td height="14" style="font-size:0;line-height:0;">&nbsp;</td></tr>'; }
 
@@ -341,110 +377,88 @@ function remCoursesHtml_(courses, renderBody) {
     return '<div style="margin:0 0 10px;"><div style="font-weight:bold;">' + remEsc_(c.code) + ' · ' + remEsc_(c.title) + '</div>' + renderBody(c) + '</div>';
   }).join('');
 }
-function remGroupLineHtml_(g, labelPrefix) {
+function remGroupLineHtml_(g) {
   return '<div style="margin:2px 0 2px 12px;">• <b>' + remEsc_(g.labels.join(', ')) + '</b> <span style="color:#4b556b;">(' + g.parts.map(remEsc_).join(' · ') + ')</span></div>';
 }
 
-function remFillBoxHtml_(rep) {
-  if (!rep.fillCourses.length) return '<div style="color:#4b556b;">ยังไม่มีตอนที่กรอกเสร็จ</div>';
-  return remCoursesHtml_(rep.fillCourses, function (c) {
-    var h = '';
-    if (c.instructor.length) h += '<div style="margin:2px 0 2px 12px;">✔ <b>' + remEsc_(c.instructor.join(', ')) + '</b> <span style="color:#16866b;">ท่านกรอกเอง</span></div>';
-    if (c.staff.length) h += '<div style="margin:2px 0 2px 12px;">✔ <b>' + remEsc_(c.staff.join(', ')) + '</b> <span style="color:#4b556b;">เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง</span></div>';
-    c.system.forEach(function (g) {
-      h += '<div style="margin:2px 0 2px 12px;">⚙ <b>' + remEsc_(g.labels.join(', ')) + '</b> <span style="color:#8a5a00;">ระบบกรอกให้ — ' + remEsc_(g.ref) + '</span></div>';
-    });
-    return h;
+/** ข้อความที่มาของข้อมูลที่ระบบกรอกให้ เช่น "ระบบกรอกให้ จาก ตอน 001" */
+function remSystemFillText_(ref) {
+  ref = sibStr_(ref);
+  return /^จาก/.test(ref) ? 'ระบบกรอกให้ ' + ref : 'ระบบกรอกให้ตาม' + (ref ? ' ' + ref : 'ตอนอื่นในวิชาเดียวกัน');
+}
+
+/** กล่องที่ 1: ข้อมูลของทุกตอนที่อาจารย์ดูแล — ตัวหนังสือสีแดง = ระบบกรอกให้แทน หรือยังไม่ได้กรอก */
+function remSectionsBoxHtml_(rep) {
+  if (!rep.sectionCourses.length) return '<div style="color:#4b556b;">ไม่พบตอนที่ท่านรับผิดชอบในรอบนี้</div>';
+  return remCoursesHtml_(rep.sectionCourses, function (c) {
+    return c.groups.map(function (g) {
+      var labels = '<b>' + remEsc_(g.labels.join(', ')) + '</b>';
+      if (g.src.kind === 'pending')
+        return '<div style="margin:2px 0 2px 12px;color:#c0211a;">• ' + labels + ' ยังไม่ได้กรอกข้อมูล</div>';
+      var detail = g.parts.map(remEsc_).join(' · ');
+      if (g.src.kind === 'system')
+        return '<div style="margin:2px 0 2px 12px;color:#c0211a;">• ' + labels + ' (' + detail + ') — <b>' + remEsc_(remSystemFillText_(g.src.ref)) + '</b></div>';
+      return '<div style="margin:2px 0 2px 12px;">• ' + labels + ' <span style="color:#4b556b;">(' + detail + ')</span>' +
+        (g.src.kind === 'staff' ? ' <span style="color:#4b556b;">— เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง</span>' : '') + '</div>';
+    }).join('');
   });
 }
+
 function remFileLinesHtml_(items, icon, color, text) {
   return items.length ? '<div style="margin:2px 0 2px 12px;">' + icon + ' <b>' + remEsc_(items.map(function (x) { return x.label; }).join(', ')) + '</b> <span style="color:' + color + ';">' + text + '</span></div>' : '';
 }
+/** กล่องที่ 2: สรุปไฟล์ข้อสอบ — ค้างกี่ตอน/กี่วิชา วิชาไหนแนบแล้วหรือยัง */
 function remFileBoxHtml_(rep) {
-  var cnt = rep.fileCounts;
-  if (!rep.fileCourses.length) return '<div style="color:#4b556b;">ไม่มีตอนที่ต้องส่งไฟล์ข้อสอบ</div>';
-  return '<div style="color:#4b556b;font-size:13px;margin:0 0 8px;">อัปโหลดแล้ว <b>' + cnt.uploaded + '</b> ตอน · ไม่ต้องอัป <b>' + cnt.exempt + '</b> ตอน · <b style="color:#b3261e;">ยังไม่ได้อัป ' + cnt.missing + '</b> ตอน</div>' +
+  var cnt = rep.fileCounts, cc = rep.fileCourseCounts || { total: rep.fileCourses.length, missing: 0 };
+  if (!rep.fileCourses.length) return '<div style="color:#4b556b;">ท่านไม่มีตอนที่ต้องส่งไฟล์ข้อสอบในรอบนี้</div>';
+  var head = cnt.missing > 0
+    ? '<div style="margin:0 0 8px;"><span style="font-size:30px;font-weight:bold;color:#c0211a;">' + cnt.missing + '</span> <span>ตอน (' + cc.missing + ' วิชา) <b style="color:#c0211a;">ยังไม่ได้แนบไฟล์ข้อสอบ</b></span></div>'
+    : '<div style="margin:0 0 8px;color:#16866b;font-weight:bold;">ท่านแนบไฟล์ข้อสอบครบทุกตอนที่ต้องส่งแล้ว ขอบคุณครับ/ค่ะ</div>';
+  return head + '<div style="color:#4b556b;font-size:16px;margin:0 0 8px;">แนบแล้ว <b>' + cnt.uploaded + '</b> ตอน · ไม่ต้องแนบ <b>' + cnt.exempt + '</b> ตอน · ยังไม่ได้แนบ <b>' + cnt.missing + '</b> ตอน (จากทั้งหมด ' + (cnt.uploaded + cnt.exempt + cnt.missing) + ' ตอน ' + cc.total + ' วิชา)</div>' +
     remCoursesHtml_(rep.fileCourses, function (c) {
-      var h = remFileLinesHtml_(c.uploaded, '✔', '#16866b', 'อัปโหลดแล้ว (' + (c.uploaded[0] ? c.uploaded.map(function (x) { return x.note; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ') : '') + ')');
-      h += c.exempt.map(function (x) { return '<div style="margin:2px 0 2px 12px;">○ <b>' + remEsc_(x.label) + '</b> <span style="color:#4b556b;">ไม่ต้องอัป — ' + remEsc_(x.note) + '</span></div>'; }).join('');
-      h += c.missing.map(function (x) { return '<div style="margin:2px 0 2px 12px;">✖ <b>' + remEsc_(x.label) + '</b> <span style="color:#b3261e;">ยังไม่ได้อัปไฟล์ (' + remEsc_(x.note) + ')</span></div>'; }).join('');
+      var h = c.missing.map(function (x) { return '<div style="margin:2px 0 2px 12px;">✖ <b>' + remEsc_(x.label) + '</b> <span style="color:#c0211a;">ยังไม่ได้แนบไฟล์ (' + remEsc_(x.note) + ')</span></div>'; }).join('');
+      h += remFileLinesHtml_(c.uploaded, '✔', '#16866b', 'แนบไฟล์แล้ว (' + c.uploaded.map(function (x) { return x.note; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ') + ')');
+      h += c.exempt.map(function (x) { return '<div style="margin:2px 0 2px 12px;">○ <b>' + remEsc_(x.label) + '</b> <span style="color:#4b556b;">ไม่ต้องแนบ — ' + remEsc_(x.note) + '</span></div>'; }).join('');
       return h;
     });
-}
-function remCountdownBoxHtml_(rep, st, ctx) {
-  var left = remFilesLeftText_(ctx);
-  if (!left && !ctx.filesDeadlineText) return '';
-  var big = ctx.filesDaysLeft !== null && ctx.filesDaysLeft !== undefined && ctx.filesDaysLeft > 1
-    ? '<span style="font-size:34px;font-weight:bold;color:#1e4fa3;">' + ctx.filesDaysLeft + '</span> <span style="font-size:15px;">วัน ก่อนครบกำหนดส่งไฟล์ข้อสอบ</span>'
-    : '<span style="font-size:20px;font-weight:bold;color:#1e4fa3;">' + remEsc_(left) + '</span>';
-  return remBox_('#33518c', '#eef3fc', 'นับถอยหลังส่งไฟล์ข้อสอบ',
-    '<div>' + big + '</div>' +
-    (ctx.filesDeadlineText ? '<div style="margin-top:6px;font-size:14px;">ครบกำหนด <b>' + remEsc_(ctx.filesDeadlineText) + '</b></div>' : '') +
-    (rep.fileCounts.missing > 0 ? '<div style="margin-top:6px;font-size:14px;color:#b3261e;">ท่านยังไม่ได้อัปไฟล์ <b>' + rep.fileCounts.missing + '</b> ตอน (ดูรายละเอียดด้านล่าง)</div>'
-                               : '<div style="margin-top:6px;font-size:14px;color:#16866b;">ตอนที่ต้องส่งไฟล์ ท่านดำเนินการครบแล้ว</div>'));
 }
 
 function remRenderHtml_(rep, st, ctx) {
   var name = remEsc_(ctx.name || rep.email), nowText = remEsc_(ctx.nowText || '');
   var url = remEsc_(st.appUrl || '#');
-  var round = remEsc_(st.roundName || ''), deadline = remEsc_(st.deadlineText || '');
+  var round = remEsc_(st.roundName || '');
+  var filesDeadline = remEsc_(ctx.filesDeadlineText || '');
   var contact = remEsc_(st.contactEmail);
 
-  var box1 = remBox_('#c57828', '#fff7ec', 'ภาพรวมของท่าน',
-    '<div style="font-size:15px;">ท่านรับผิดชอบทั้งหมด <b>' + rep.total + '</b> ตอน</div>' +
-    (rep.pendingCount > 0
-      ? '<div style="margin-top:4px;"><span style="font-size:30px;font-weight:bold;color:#b25a00;">' + rep.pendingCount + '</span> <span style="font-size:15px;">ตอน <b>ยังค้าง</b> ไม่ได้กรอก</span></div>'
-      + (remDaysText_(ctx) ? '<div style="margin-top:6px;font-size:14px;color:#b25a00;">' + remEsc_(remDaysText_(ctx)) + '</div>' : '')
-      + (remDaysLeftText_(ctx) ? '<div style="margin-top:2px;font-size:14px;color:#b25a00;">' + remEsc_(remDaysLeftText_(ctx)) + (deadline ? ' · ครบกำหนด <b>' + deadline + '</b>' : '') + '</div>' : '')
-      : '<div style="margin-top:4px;color:#16866b;font-weight:bold;">กรอกครบทุกตอนแล้ว ขอบคุณครับ/ค่ะ</div>'));
-
-  var box2 = remBox_('#16866b', '#f1fbf6', 'ตอนที่กรอกเรียบร้อยแล้ว (' + rep.doneCount + ' ตอน)',
-    rep.doneCourses.length
-      ? '<div style="color:#4b556b;font-size:13px;margin:0 0 8px;">ข้อมูลที่ระบบเห็นของท่าน ณ ' + nowText + ' — โปรดตรวจว่าถูกต้องหรือไม่</div>' +
-        remCoursesHtml_(rep.doneCourses, function (c) { return c.groups.map(function (g) { return remGroupLineHtml_(g); }).join(''); })
-      : '<div style="color:#4b556b;">ยังไม่มีตอนที่กรอกเสร็จ</div>');
-
-  var boxFill = remBox_('#7a5cc2', '#f7f3fd', 'ใครเป็นผู้กรอกข้อมูล (' + rep.doneCount + ' ตอน)',
-    '<div style="color:#4b556b;font-size:13px;margin:0 0 8px;">✔ ท่านกรอกเอง · ⚙ ระบบกรอกให้โดยอ้างอิงจากตอนที่ระบุ — หากไม่ถูกต้อง โปรดเข้าไปแก้ในระบบ</div>' + remFillBoxHtml_(rep));
-  var boxCount = remCountdownBoxHtml_(rep, st, ctx);
-  var boxFiles = remBox_('#0f7b8a', '#eefafb', 'สถานะไฟล์ข้อสอบ', remFileBoxHtml_(rep));
-
-  var box3 = remBox_('#d64c69', '#fff4f6', 'ตอนที่ยังไม่ได้กรอก (' + rep.pendingCount + ' ตอน' + (rep.pendingCount > 0 && ctx.pendingDays > 0 ? ' · ค้างมาแล้ว ' + ctx.pendingDays + ' วัน' : '') + ')',
-    rep.pendingCourses.length
-      ? remCoursesHtml_(rep.pendingCourses, function (c) {
-          var sib = c.siblingGroups.length
-            ? '<div style="margin:6px 0 0 12px;padding:8px 10px;background:#ffffff;border:1px dashed #e3a3b0;border-radius:8px;font-size:13.5px;">' +
-              '<div style="color:#4b556b;margin-bottom:2px;">ตอนอื่นในวิชานี้ที่กรอกในระบบแล้ว:</div>' +
-              c.siblingGroups.map(function (g) { return remGroupLineHtml_(g); }).join('') + '</div>'
-            : '<div style="margin:6px 0 0 12px;color:#4b556b;font-size:13.5px;">(ยังไม่มีตอนอื่นในวิชานี้ที่กรอกไว้ในระบบ)</div>';
-          return '<div style="margin:2px 0 2px 12px;">• <b>' + remEsc_(c.labels.join(', ')) + '</b> <span style="color:#b3261e;">ยังไม่ได้กรอก</span></div>' + sib;
-        }) +
-      '<div style="margin-top:10px;padding:10px 12px;background:#fff1c9;border:1px solid #e8c45a;border-radius:8px;font-size:14px;"><b>โปรดทราบ:</b> หากถึงวันครบกำหนด' +
-      (deadline ? ' (<b>' + deadline + '</b>)' : '') + ' แล้วยังไม่มีการกรอกข้อมูลในระบบ ระบบจะใช้ข้อมูลตามตอนอื่นในวิชานั้นที่ได้กรอกเสร็จไว้แล้ว</div>'
-      : '<div style="color:#16866b;">ไม่มีตอนที่ค้าง</div>');
+  var box1 = remBox_('#33518c', '#f3f6fc', 'ข้อมูลการสอบของท่านในระบบ (' + rep.total + ' ตอน)',
+    '<div style="color:#4b556b;font-size:16px;margin:0 0 8px;">ข้อมูลที่ระบบเห็น ณ ' + nowText + ' · <span style="color:#c0211a;font-weight:bold;">ตัวหนังสือสีแดง</span> คือส่วนที่ระบบกรอกให้ตามตอนอื่นในวิชาเดียวกัน (กรณีที่ยังไม่ได้กรอก) หรือยังไม่ได้กรอก — โปรดตรวจสอบ</div>' +
+    remSectionsBoxHtml_(rep));
+  var box2 = remBox_('#0f7b8a', '#eefafb', 'สรุปไฟล์ข้อสอบ', remFileBoxHtml_(rep));
 
   var button = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left"><tr>' +
-    '<td align="center" bgcolor="#33518c" style="border-radius:10px;"><a href="' + url + '" target="_blank" rel="noopener" style="display:inline-block;padding:14px 28px;' + REM_FONT +
-    'font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:10px;">เข้าสู่ระบบ e-EXAM</a></td></tr></table>';
+    '<td align="center" bgcolor="#33518c" style="border-radius:10px;"><a href="' + url + '" target="_blank" rel="noopener" style="display:inline-block;padding:12px 28px;' + REM_FONT +
+    'font-size:20px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:10px;">เข้าสู่ระบบ e-EXAM</a></td></tr></table>';
 
   return '<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + remEsc_(st.roundName || 'e-EXAM') + '</title></head>' +
-    '<body style="margin:0;padding:0;background:#f3f5fa;">' +
+    '<body style="margin:0;padding:0;background:#f3f5fa;' + REM_FONT + '">' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f5fa;"><tr><td align="center" style="padding:24px 12px;">' +
     '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid #dfe4ef;border-radius:14px;border-collapse:separate;">' +
     '<tr><td align="left" bgcolor="#1e2f56" style="padding:18px 24px;border-radius:14px 14px 0 0;' + REM_FONT + 'color:#ffffff;text-align:left;">' +
-    '<div style="font-size:20px;font-weight:bold;">e-EXAM</div><div style="font-size:14px;opacity:.9;">สรุปข้อมูลการสอบ' + (round ? ' ' + round : '') + '</div></td></tr>' +
-    '<tr><td align="left" style="padding:22px 24px;' + REM_FONT + 'font-size:15px;line-height:1.7;color:#1c2333;text-align:left;">' +
-    '<p style="margin:0 0 14px;">เรียน อาจารย์ <b>' + name + '</b></p>' +
-    '<p style="margin:0 0 16px;">ระบบ e-EXAM ขอสรุปข้อมูลการสอบ' + (round ? ' ' + round : '') + ' ของท่าน' + (deadline ? ' (ครบกำหนด <b>' + deadline + '</b>)' : '') + ' ดังนี้</p>' +
+    '<div style="font-size:26px;font-weight:bold;">e-EXAM</div><div style="font-size:18px;opacity:.9;">สรุปข้อมูลการสอบ' + (round ? ' ' + round : '') + '</div></td></tr>' +
+    '<tr><td align="left" style="padding:22px 24px;' + REM_FONT + 'font-size:18px;line-height:1.55;color:#1c2333;text-align:left;">' +
+    '<p style="margin:0 0 12px;">เรียน อาจารย์ <b>' + name + '</b></p>' +
+    '<p style="margin:0 0 12px;">ขอความร่วมมือท่านตรวจสอบข้อมูลการสอบ' + (round ? ' ' + round : '') + ' ของท่านในระบบ e-EXAM ตามสรุปด้านล่าง</p>' +
+    '<p style="margin:0 0 16px;">ขณะนี้ระบบเปิดให้ท่าน<b>ส่งไฟล์ข้อสอบ</b>และกรอกหรือแก้ไขข้อมูลส่วนอื่นที่<b>ไม่ใช่วัน–เวลาสอบ</b> (เช่น สมุดคำตอบ กระดาษ A4 เปล่า และหมายเหตุ) ได้' +
+    ' <b>เฉพาะตอนวิชาที่เลือกสอบกลางภาคตามตาราง (สอบ central) เท่านั้น</b>' + (filesDeadline ? ' ภายใน <b>' + filesDeadline + '</b>' : '') +
+    ' จึงขอความกรุณาท่านเข้าตรวจสอบและดำเนินการตามความเหมาะสม ขอขอบพระคุณอย่างสูงมา ณ ที่นี้</p>' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
-    '<tr><td>' + box1 + '</td></tr>' + remGap_() + '<tr><td>' + box2 + '</td></tr>' + remGap_() + '<tr><td>' + boxFill + '</td></tr>' + remGap_() + '<tr><td>' + box3 + '</td></tr>' + remGap_() +
-    (boxCount ? '<tr><td>' + boxCount + '</td></tr>' + remGap_() : '') + '<tr><td>' + boxFiles + '</td></tr>' + remGap_() +
+    '<tr><td>' + box1 + '</td></tr>' + remGap_() + '<tr><td>' + box2 + '</td></tr>' + remGap_() +
     '<tr><td align="left">' + button + '</td></tr></table>' +
-    '<p style="margin:16px 0 0;font-size:12.5px;color:#6b7280;word-break:break-all;word-wrap:break-word;">หากปุ่มกดไม่ได้ คัดลอกลิงก์นี้ไปเปิดในเบราว์เซอร์: ' + url + '</p>' +
+    '<p style="margin:16px 0 0;font-size:15px;color:#6b7280;word-break:break-all;word-wrap:break-word;">หากปุ่มกดไม่ได้ คัดลอกลิงก์นี้ไปเปิดในเบราว์เซอร์: ' + url + '</p>' +
     '</td></tr>' +
-    '<tr><td align="left" style="padding:16px 24px 22px;border-top:1px solid #e6e9f2;' + REM_FONT + 'font-size:14px;line-height:1.7;color:#1c2333;text-align:left;">' +
-    'หากต้องการติดต่อกลับเรื่องการสอบ สามารถติดต่อได้ที่อีเมล <a href="mailto:' + contact + '" style="color:#33518c;font-weight:bold;">' + contact + '</a>' +
-    '<div style="margin-top:8px;font-size:12px;color:#6b7280;">อีเมลฉบับนี้ส่งจากระบบ e-EXAM คณะรัฐศาสตร์และรัฐประศาสนศาสตร์ มหาวิทยาลัยเชียงใหม่</div></td></tr>' +
+    '<tr><td align="left" style="padding:16px 24px 22px;border-top:1px solid #e6e9f2;' + REM_FONT + 'font-size:17px;line-height:1.55;color:#1c2333;text-align:left;">' +
+    'หากต้องการเปลี่ยนแปลงข้อมูลส่วนใด หรือพบปัญหาเกี่ยวกับระบบ สามารถติดต่อได้ที่อีเมล <a href="mailto:' + contact + '" style="color:#33518c;font-weight:bold;">' + contact + '</a>' +
+    '<div style="margin-top:8px;font-size:15px;color:#6b7280;">อีเมลฉบับนี้ส่งจากระบบ e-EXAM คณะรัฐศาสตร์และรัฐประศาสนศาสตร์ มหาวิทยาลัยเชียงใหม่</div></td></tr>' +
     '</table></td></tr></table></body></html>';
 }
 
@@ -452,50 +466,33 @@ function remRenderHtml_(rep, st, ctx) {
 function remRenderText_(rep, st, ctx) {
   var L = [];
   L.push('เรียน อาจารย์ ' + (ctx.name || rep.email));
-  L.push('สรุปข้อมูลการสอบ' + (st.roundName ? ' ' + st.roundName : '') + (st.deadlineText ? ' (ครบกำหนด ' + st.deadlineText + ')' : ''));
   L.push('');
-  L.push('ท่านรับผิดชอบทั้งหมด ' + rep.total + ' ตอน — ยังค้าง ' + rep.pendingCount + ' ตอน');
-  if (rep.pendingCount > 0 && remDaysText_(ctx)) L.push(remDaysText_(ctx));
-  if (rep.pendingCount > 0 && remDaysLeftText_(ctx)) L.push(remDaysLeftText_(ctx) + (st.deadlineText ? ' · ครบกำหนด ' + st.deadlineText : ''));
+  L.push('ขอความร่วมมือท่านตรวจสอบข้อมูลการสอบ' + (st.roundName ? ' ' + st.roundName : '') + ' ของท่านในระบบ e-EXAM ตามสรุปด้านล่าง');
+  L.push('ขณะนี้ระบบเปิดให้ส่งไฟล์ข้อสอบและกรอก/แก้ไขข้อมูลส่วนอื่นที่ไม่ใช่วัน–เวลาสอบ (เช่น สมุดคำตอบ กระดาษ A4 เปล่า หมายเหตุ) ได้ ' +
+         'เฉพาะตอนวิชาที่เลือกสอบกลางภาคตามตาราง (สอบ central) เท่านั้น' + (ctx.filesDeadlineText ? ' ภายใน ' + ctx.filesDeadlineText : ''));
   L.push('');
-  L.push('[ตอนที่กรอกเรียบร้อยแล้ว: ' + rep.doneCount + ' ตอน]  (ข้อมูลที่ระบบเห็น ณ ' + (ctx.nowText || '') + ')');
-  rep.doneCourses.forEach(function (c) {
+  L.push('[ข้อมูลการสอบของท่านในระบบ: ' + rep.total + ' ตอน]  (ณ ' + (ctx.nowText || '') + ' · "!" = ระบบกรอกให้ตามตอนอื่น หรือยังไม่ได้กรอก)');
+  rep.sectionCourses.forEach(function (c) {
     L.push(c.code + ' ' + c.title);
-    c.groups.forEach(function (g) { L.push('  - ' + g.labels.join(', ') + ' (' + g.parts.join(' · ') + ')'); });
+    c.groups.forEach(function (g) {
+      var labels = g.labels.join(', ');
+      if (g.src.kind === 'pending') L.push('  ! ' + labels + ': ยังไม่ได้กรอกข้อมูล');
+      else if (g.src.kind === 'system') L.push('  ! ' + labels + ' (' + g.parts.join(' · ') + ') — ' + remSystemFillText_(g.src.ref));
+      else L.push('  - ' + labels + ' (' + g.parts.join(' · ') + ')' + (g.src.kind === 'staff' ? ' — เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง' : ''));
+    });
   });
   L.push('');
-  L.push('[ใครเป็นผู้กรอกข้อมูล]');
-  rep.fillCourses.forEach(function (c) {
-    L.push(c.code + ' ' + c.title);
-    if (c.instructor.length) L.push('  - ' + c.instructor.join(', ') + ': ท่านกรอกเอง');
-    if (c.staff.length) L.push('  - ' + c.staff.join(', ') + ': เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง');
-    c.system.forEach(function (g) { L.push('  - ' + g.labels.join(', ') + ': ระบบกรอกให้ — ' + g.ref); });
-  });
-  L.push('');
-  L.push('[ตอนที่ยังไม่ได้กรอก: ' + rep.pendingCount + ' ตอน]');
-  rep.pendingCourses.forEach(function (c) {
-    L.push(c.code + ' ' + c.title + ' — ' + c.labels.join(', '));
-    if (c.siblingGroups.length) {
-      L.push('  ตอนอื่นในวิชานี้ที่กรอกแล้ว:');
-      c.siblingGroups.forEach(function (g) { L.push('    - ' + g.labels.join(', ') + ' (' + g.parts.join(' · ') + ')'); });
-    } else L.push('  (ยังไม่มีตอนอื่นในวิชานี้ที่กรอกไว้ในระบบ)');
-  });
-  if (rep.pendingCount > 0) {
-    L.push('');
-    L.push('โปรดทราบ: หากถึงวันครบกำหนด' + (st.deadlineText ? ' (' + st.deadlineText + ')' : '') + ' แล้วยังไม่มีการกรอกข้อมูลในระบบ ระบบจะใช้ข้อมูลตามตอนอื่นในวิชานั้นที่ได้กรอกเสร็จไว้แล้ว');
-  }
-  L.push('');
-  L.push('[นับถอยหลังส่งไฟล์ข้อสอบ] ' + remFilesLeftText_(ctx) + (ctx.filesDeadlineText ? ' · ครบกำหนด ' + ctx.filesDeadlineText : ''));
-  L.push('[สถานะไฟล์ข้อสอบ] อัปแล้ว ' + rep.fileCounts.uploaded + ' · ไม่ต้องอัป ' + rep.fileCounts.exempt + ' · ยังไม่ได้อัป ' + rep.fileCounts.missing + ' ตอน');
+  var cc = rep.fileCourseCounts || { total: rep.fileCourses.length, missing: 0 };
+  L.push('[สรุปไฟล์ข้อสอบ] แนบแล้ว ' + rep.fileCounts.uploaded + ' · ไม่ต้องแนบ ' + rep.fileCounts.exempt + ' · ยังไม่ได้แนบ ' + rep.fileCounts.missing + ' ตอน (' + cc.missing + ' วิชา)');
   rep.fileCourses.forEach(function (c) {
     L.push(c.code + ' ' + c.title);
-    if (c.uploaded.length) L.push('  - ' + c.uploaded.map(function (x) { return x.label; }).join(', ') + ': อัปโหลดแล้ว');
-    c.exempt.forEach(function (x) { L.push('  - ' + x.label + ': ไม่ต้องอัป (' + x.note + ')'); });
-    c.missing.forEach(function (x) { L.push('  - ' + x.label + ': ยังไม่ได้อัป (' + x.note + ')'); });
+    c.missing.forEach(function (x) { L.push('  ! ' + x.label + ': ยังไม่ได้แนบไฟล์ (' + x.note + ')'); });
+    if (c.uploaded.length) L.push('  - ' + c.uploaded.map(function (x) { return x.label; }).join(', ') + ': แนบไฟล์แล้ว');
+    c.exempt.forEach(function (x) { L.push('  - ' + x.label + ': ไม่ต้องแนบ (' + x.note + ')'); });
   });
   L.push('');
   L.push('เข้าสู่ระบบ: ' + (st.appUrl || ''));
-  L.push('หากต้องการติดต่อกลับเรื่องการสอบ ติดต่อได้ที่ ' + st.contactEmail);
+  L.push('หากต้องการเปลี่ยนแปลงข้อมูลส่วนใด หรือพบปัญหาเกี่ยวกับระบบ ติดต่อได้ที่ ' + st.contactEmail);
   return L.join('\n');
 }
 
@@ -607,8 +604,8 @@ function remDeliver_(to, subject, text, html, st) {
 /** ดูแผน ไม่ส่งอะไร */
 function previewReminders() {
   var plan = remPlan_(), st = remEffective_(remSettings_(), plan);
-  var pend = plan.reports.filter(function (r) { return r.pendingCount > 0; }).length;
-  var msg = 'รอบ ' + plan.session.sessionId + ' · ผู้รับ ' + plan.emails.length + ' คน (ค้าง ' + pend + ' คน, ครบแล้ว ' + (plan.emails.length - pend) +
+  var pend = plan.reports.filter(remNeedsAction_).length;
+  var msg = 'รอบ ' + plan.session.sessionId + ' · ผู้รับ ' + plan.emails.length + ' คน (ต้องดำเนินการ ' + pend + ' คน, ครบแล้ว ' + (plan.emails.length - pend) +
             ' คน) · โควตาอีเมลที่เหลือวันนี้ ' + MailApp.getRemainingDailyQuota() +
             ' · ลิงก์เว็บ: ' + (st.appUrl || 'ยังไม่ตั้ง') + ' · ผู้ส่ง: ' + (st.fromAddress || 'ยังไม่ตั้ง (จะปฏิเสธการส่ง)') + ' · ครบกำหนด (จากระบบ): ' + (st.deadlineText || 'ไม่พบ') + ' · ค้างมาแล้ว ' + plan.pendingDays + ' วัน (เปิดรอบ ' + plan.openText + ')' +
             ' · ส่งไฟล์ครบกำหนด ' + (plan.filesDeadlineText || 'ไม่พบ') + ' (เหลือ ' + plan.filesDaysLeft + ' วัน)' +
@@ -637,7 +634,7 @@ function sendReminderTestToMe(opts) {
 function sendRemindersToAll(opts) {
   opts = opts || {};
   var plan = remPlan_(), st = remEffective_(remSettings_(), plan); remAssertReady_(st, true);
-  var targets = plan.reports.filter(function (r) { return !opts.onlyPending || r.pendingCount > 0; });
+  var targets = plan.reports.filter(function (r) { return !opts.onlyPending || remNeedsAction_(r); });
 
   var today = Utilities.formatDate(new Date(), REM.TZ, 'yyyyMMdd'), props = PropertiesService.getScriptProperties();
   var log = {}; try { log = JSON.parse(props.getProperty(REM.SENT_PROP) || '{}'); } catch (e) { log = {}; }
@@ -652,7 +649,7 @@ function sendRemindersToAll(opts) {
   var sender = remAssertSender_(st, opts) || '(ผู้ส่งเริ่มต้นของบัญชีเจ้าของสคริปต์)';
   var ok = false;
   try {
-    ok = Browser.msgBox('ยืนยันการส่ง', 'ส่งจาก ' + sender + ' ถึงอาจารย์ ' + todo.length + ' คน (ค้าง ' + todo.filter(function (r) { return r.pendingCount > 0; }).length +
+    ok = Browser.msgBox('ยืนยันการส่ง', 'ส่งจาก ' + sender + ' ถึงอาจารย์ ' + todo.length + ' คน (ต้องดำเนินการ ' + todo.filter(remNeedsAction_).length +
       ' คน) ครบกำหนด ' + st.deadlineText + ' ใช่หรือไม่?', Browser.Buttons.OK_CANCEL) === 'ok';
   } catch (e) {                                          // รันนอกบริบทที่มีกล่องโต้ตอบ: ต้องเรียกด้วย {confirm:true}
     ok = opts.confirm === true;
