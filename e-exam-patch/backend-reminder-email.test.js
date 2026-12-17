@@ -113,10 +113,10 @@ T('ส่ง: เฉพาะที่ค้าง / โควตาไม่พ
 
 T('วันครบกำหนดมาจากระบบ (Close_At) ไม่ใช่ค่าที่พิมพ์เอง: 00:00 = สิ้นสุดวันก่อนหน้า, เวลาอื่นใช้ตามนั้น, อ่านไม่ได้ใช้ค่าสำรอง', () => {
   const info = (opts, id = S) => run(mk(opts).ctx, `remSessionInfo_('${id}')`);
-  assert.deepStrictEqual(info({}), { openIso: '2026-12-01', lastDayIso: '2026-12-12', lastTime: '23:59' });
-  assert.deepStrictEqual(info({ closeAt: '11/12/2026 17:30' }), { openIso: '2026-12-01', lastDayIso: '2026-12-11', lastTime: '17:30' });
-  assert.deepStrictEqual(info({ closeAt: '' }), { openIso: '2026-12-01', lastDayIso: '', lastTime: '' });
-  assert.deepStrictEqual(info({}, 'NOPE'), { openIso: '', lastDayIso: '', lastTime: '' });
+  assert.deepStrictEqual(info({}), { openIso: '2026-12-01', lastDayIso: '2026-12-12', lastTime: '23:59', filesLastDayIso: '2026-12-29', filesLastTime: '23:59' });
+  assert.deepStrictEqual(info({ closeAt: '11/12/2026 17:30' }), { openIso: '2026-12-01', lastDayIso: '2026-12-11', lastTime: '17:30', filesLastDayIso: '2026-12-29', filesLastTime: '23:59' });
+  assert.deepStrictEqual(info({ closeAt: '' }), { openIso: '2026-12-01', lastDayIso: '', lastTime: '', filesLastDayIso: '2026-12-29', filesLastTime: '23:59' });
+  assert.deepStrictEqual(info({}, 'NOPE'), { openIso: '', lastDayIso: '', lastTime: '', filesLastDayIso: '', filesLastTime: '' });
   const m = mk({ props: PROPS, closeAt: '' });                               // ไม่มี Close_At → ใช้ REM_DEADLINE_TEXT สำรอง
   assert.strictEqual(run(m.ctx, "(function(){ var p = remPlan_(); return remEffective_(remSettings_(), p).deadlineText; })()"), '11 ธันวาคม 2569');
   assert.strictEqual(run(mk({ props: PROPS }).ctx, "(function(){ var p = remPlan_(); return remEffective_(remSettings_(), p).deadlineText; })()"), '12 ธันวาคม 2569 เวลา 23:59 น.');
@@ -163,4 +163,55 @@ T('ทดสอบส่งให้ตัวเอง: ใช้ผู้ส่
   run(m.ctx, 'sendReminderTestToMe()');
   assert.strictEqual(m.mails.length, 1); assert.deepStrictEqual([m.mails[0].to, m.mails[0].from, m.mails[0].subject.startsWith('[ทดสอบ]')], ['admin@x.ac.th', 'dept@x.ac.th', true]);
   assert(!m.mails.some(x => x.to === 'worrapong.t@cmu.ac.th'));
+});
+
+/* ---------- กล่องใหม่: ที่มาของข้อมูล · นับถอยหลังไฟล์ · สถานะไฟล์ · ตอนที่ปิด/พักไว้ ---------- */
+const MIX = [
+  R('127100', '1', '0', 'Intro', 'submitted', 'mix@cmu.ac.th', Object.assign(CENTRAL('18/01/2027', '12:00', '15:00'), { File_Mode: 'later', Submitted_At: '05/12/2026 10:00' })),
+  R('127100', '2', '0', 'Intro', 'submitted', 'mix@cmu.ac.th', Object.assign(CENTRAL('18/01/2027', '12:00', '15:00'), { File_Mode: 'later', Reviewed_By: 'system:auto-fill-from-siblings', Review_Reason: 'AUTO_FILL จาก ตอน 1 (15/12/2026 13:13)' })),
+  R('127100', '3', '0', 'Intro', 'submitted', 'mix@cmu.ac.th', Object.assign(CENTRAL('19/01/2027', '12:00', '15:00'), { File_Mode: 'self', Reviewed_By: 'staff@x.ac.th', Review_Reason: 'STAFF_ENTRY ตามที่อาจารย์แจ้ง (17/12/2026 09:06)' })),
+  R('127100', '4', '0', 'Intro', 'submitted', 'mix@cmu.ac.th', Object.assign(CENTRAL('19/01/2027', '12:00', '15:00'), { File_Mode: 'shared', Shared_With_Sections: 'ตอน 1' })),
+  R('127100', '5', '0', 'Intro', 'submitted', 'mix@cmu.ac.th', { Exam_Mode: 'no_exam' }),
+  R('127100', '6', '0', 'Intro', 'confirmed', 'mix@cmu.ac.th'),
+  R('127100', '7', '0', 'Intro', 'submitted', 'mix@cmu.ac.th', Object.assign(CENTRAL('19/01/2027', '12:00', '15:00'), { File_Mode: 'later' })),
+];
+T('ที่มาของข้อมูล: อาจารย์กรอกเอง / เจ้าหน้าที่ / ระบบกรอกให้อ้างอิงตอนไหน', () => {
+  const { ctx } = mk(); ctx.ROWS = MIX;
+  const rep = run(ctx, `remBuildReport_(ROWS, '${S}', 'mix@cmu.ac.th', {})`);
+  const c = rep.fillCourses[0];
+  assert.deepStrictEqual(c.staff, ['ตอน 3']);
+  assert.deepStrictEqual(c.system.map(g => [g.ref, g.labels]), [['จาก ตอน 1', ['ตอน 2']]]);
+  assert.deepStrictEqual(c.instructor, ['ตอน 1', 'ตอน 4', 'ตอน 5', 'ตอน 7']);
+});
+T('สถานะไฟล์: อัปแล้ว / ไม่ต้องอัป (นำมาเอง, ใช้ร่วม) / ยังไม่ได้อัป (ส่งภายหลัง, ยังไม่กรอก); ตอนไม่มีสอบไม่นับ', () => {
+  const { ctx } = mk(); ctx.ROWS = MIX; ctx.FILES = { [`${S}|127100|1|0`]: 2 };
+  const rep = run(ctx, `remBuildReport_(ROWS, '${S}', 'mix@cmu.ac.th', FILES)`);
+  const c = rep.fileCourses[0];
+  assert.deepStrictEqual(c.uploaded.map(x => x.label), ['ตอน 1']);
+  assert.deepStrictEqual(c.exempt.map(x => x.label), ['ตอน 3', 'ตอน 4']);
+  assert.deepStrictEqual(c.missing.map(x => x.label), ['ตอน 2', 'ตอน 6', 'ตอน 7']);
+  assert.deepStrictEqual(rep.fileCounts, { uploaded: 1, exempt: 2, missing: 3 });
+});
+T('HTML: กล่องที่มาของข้อมูล, กล่องนับถอยหลัง และกล่องสถานะไฟล์แยกกัน (เหลือ 19 วัน)', () => {
+  const m = mk({ props: PROPS }); m.ctx.ROWS = MIX;
+  const out = run(m.ctx, `(function(){ var plan = remPlan_(); var rep = remBuildReport_(ROWS, '${S}', 'mix@cmu.ac.th', {}); var st = remEffective_(remSettings_(), plan); var ctx = remCtx_('mix@cmu.ac.th', plan, 'x'); return {html: remRenderHtml_(rep, st, ctx), text: remRenderText_(rep, st, ctx), left: plan.filesDaysLeft, dl: plan.filesDeadlineText}; })()`);
+  assert.strictEqual(out.left, 19); assert(out.dl.includes('29 ธันวาคม 2569'));
+  for (const t of ['ใครเป็นผู้กรอกข้อมูล', 'ระบบกรอกให้ — จาก ตอน 1', 'เจ้าหน้าที่บันทึกให้', 'นับถอยหลังส่งไฟล์ข้อสอบ', 'สถานะไฟล์ข้อสอบ', 'ยังไม่ได้อัปไฟล์']) assert(out.html.includes(t), t);
+  assert(out.html.indexOf('นับถอยหลังส่งไฟล์ข้อสอบ') < out.html.indexOf('สถานะไฟล์ข้อสอบ'));
+  assert(out.text.includes('ระบบกรอกให้ — จาก ตอน 1') && out.text.includes('[นับถอยหลังส่งไฟล์ข้อสอบ] อีก 19 วัน'));
+});
+T('ข้ามตอนที่ปิด (Section_Exclusions) และตอนที่พักไว้ (REM_HOLD): ไม่เป็นผู้รับ ไม่อยู่ในรายงาน', () => {
+  const m = mk({ props: PROPS });
+  m.sheets.Section_Exclusions = new Sheet([['Section_Key', 'Session_ID', 'Course_Code', 'Sec', 'Lab', 'Course_Title', 'Reason', 'Active', 'Excluded_By', 'Excluded_At', 'Restored_By', 'Restored_At'],
+    [`${S}|126101|1|0`, S, '126101', '001', '000', '', 'ปิด', 'TRUE', 'a', 'b', '', ''], [`${S}|126101|2|0`, S, '126101', '002', '000', '', 'ปิด', 'TRUE', 'a', 'b', 'a', 'c']]);
+  let plan = JSON.parse(run(m.ctx, `JSON.stringify((function(){ var p = remPlan_(); return {emails: p.emails, skipped: p.skipped}; })())`));
+  assert(!plan.emails.includes('sirada@cmu.ac.th'));                   // 126101/001 ปิดแล้ว
+  assert(plan.emails.includes('benj@cmu.ac.th'));                      // 126101/002 ถูกกู้คืนแล้ว
+  const m2 = mk({ props: Object.assign({}, PROPS, { REM_HOLD: '127202,128470|0|006' }) });
+  plan = JSON.parse(run(m2.ctx, `JSON.stringify((function(){ var p = remPlan_(); return {emails: p.emails, skipped: p.skipped}; })())`));
+  assert(!plan.emails.includes('wanpat@cmu.ac.th'));                   // พักทั้งวิชา 127202
+  assert(plan.skipped.some(x => x.key.includes('127202') && x.why === 'hold'));
+  const m3 = mk({ props: Object.assign({}, PROPS, { REM_HOLD: 'none' }) });
+  assert.strictEqual(run(m3.ctx, `remSkipFilter_([{Section_Key:'x|131307|701|000',Course_Code:'131307'}], [], remSettings_().hold).skipped.length`), 0);
+  assert.strictEqual(run(mk({ props: PROPS }).ctx, `remSkipFilter_([{Section_Key:'x|131307|701|000',Course_Code:'131307'}], [], remSettings_().hold).skipped.length`), 1);  // ค่าเริ่มต้นพัก 131307
 });
