@@ -21,12 +21,13 @@
  *
  * พึ่ง eexamDb_, eexamAudit_, eexamLock_, eexamActiveSession_ (backend-common.gs) และ sibBuildMap_, sibDto_ (backend-sibling-answers.gs)
  * ไม่มีค่าที่ผูกตายตัวในโค้ด: ทุกค่าอ่านจาก Script Properties (REM_*)
+ * REM_ASK_SCHEDULE = อีเมลอาจารย์ (คั่นด้วย ,) ที่ยังไม่มีข้อมูลการสอบเลย (เช่น อาจารย์ใหม่) → อีเมลมีกล่องบนสุดขอให้แจ้งวัน–เวลาและรูปแบบการสอบ
  */
 
 var REM = {
   PROPS: { appUrl: 'REM_APP_URL', deadlineText: 'REM_DEADLINE_TEXT', roundName: 'REM_ROUND_NAME',
-           contactEmail: 'REM_CONTACT_EMAIL', fromName: 'REM_FROM_NAME', fromAddress: 'REM_FROM_ADDRESS', testAs: 'REM_TEST_AS', hold: 'REM_HOLD' },
-  DEFAULTS: { appUrl: '', deadlineText: '', roundName: '', contactEmail: 'atikant.s@cmu.ac.th', fromName: 'ระบบ e-EXAM', fromAddress: '', testAs: '', hold: '131307' },
+           contactEmail: 'REM_CONTACT_EMAIL', fromName: 'REM_FROM_NAME', fromAddress: 'REM_FROM_ADDRESS', testAs: 'REM_TEST_AS', hold: 'REM_HOLD', askSchedule: 'REM_ASK_SCHEDULE' },
+  DEFAULTS: { appUrl: '', deadlineText: '', roundName: '', contactEmail: 'atikant.s@cmu.ac.th', fromName: 'ระบบ e-EXAM', fromAddress: '', testAs: '', hold: '131307', askSchedule: '' },
   TZ: 'Asia/Bangkok',
   SENT_PROP: 'REM_SENT_TODAY',   // JSON {date:'yyyyMMdd', emails:[...]} กันส่งซ้ำในวันเดียวกัน
   PAUSE_MS: 300
@@ -354,6 +355,7 @@ function remFilesLeftText_(ctx) {
 
 function remSubject_(rep, st, ctx) {
   var round = st.roundName ? ' ' + st.roundName : '';
+  if (ctx && ctx.ask) return '[e-EXAM] ขอความอนุเคราะห์แจ้งวัน–เวลาและรูปแบบการสอบ' + round;
   var miss = rep.fileCounts ? rep.fileCounts.missing : 0;
   return miss > 0
     ? '[e-EXAM] ขอความร่วมมือส่งไฟล์ข้อสอบ' + round + ': ท่านยังไม่ได้แนบไฟล์ ' + miss + ' ตอน'
@@ -387,11 +389,13 @@ function remSystemFillText_(ref) {
 }
 
 /** กล่องที่ 1: ข้อมูลของทุกตอนที่อาจารย์ดูแล — ตัวหนังสือสีแดง = ระบบกรอกให้แทน หรือยังไม่ได้กรอก */
-function remSectionsBoxHtml_(rep) {
+function remSectionsBoxHtml_(rep, ask) {
   if (!rep.sectionCourses.length) return '<div style="color:#4b556b;">ไม่พบตอนที่ท่านรับผิดชอบในรอบนี้</div>';
   return remCoursesHtml_(rep.sectionCourses, function (c) {
     return c.groups.map(function (g) {
       var labels = '<b>' + remEsc_(g.labels.join(', ')) + '</b>';
+      if (g.src.kind === 'pending' && ask)
+        return '<div style="margin:2px 0 2px 12px;color:#c0211a;">• ' + labels + ' <b>รอข้อมูลจากท่าน</b> (วัน–เวลาและรูปแบบการสอบ)</div>';
       if (g.src.kind === 'pending')
         return '<div style="margin:2px 0 2px 12px;color:#c0211a;">• <s>' + labels + '</s> <b>ตัดออก ไม่มีการจัดการสอบ</b> เนื่องจากไม่มีการกรอกข้อมูล</div>';
       var detail = g.parts.map(remEsc_).join(' · ');
@@ -401,6 +405,19 @@ function remSectionsBoxHtml_(rep) {
         (g.src.kind === 'staff' ? ' <span style="color:#4b556b;">— เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง</span>' : '') + '</div>';
     }).join('');
   });
+}
+
+/** กล่องพิเศษบนสุดสำหรับอาจารย์ที่ยังไม่มีข้อมูลการสอบ: ขอให้แจ้งวัน–เวลา รูปแบบการสอบ และข้อมูลอื่นเพื่อให้เจ้าหน้าที่กรอกให้ */
+function remAskBoxHtml_(st, ctx) {
+  var contact = remEsc_(st.contactEmail), fd = remEsc_(ctx.filesDeadlineText || '');
+  function li(t) { return '<div style="margin:3px 0 3px 12px;">' + t + '</div>'; }
+  return remBox_('#c0211a', '#fff4f2', 'ขอความอนุเคราะห์: โปรดแจ้งข้อมูลการสอบของท่าน',
+    '<div style="margin:0 0 8px;">ขณะนี้ระบบยังไม่มีข้อมูลการสอบของท่าน จึงขอความกรุณาท่านตอบกลับอีเมลฉบับนี้ (หรือแจ้งที่ <b>' + contact + '</b>) ตามหัวข้อต่อไปนี้ เจ้าหน้าที่จะกรอกข้อมูลในระบบให้ตามที่ท่านแจ้ง</div>' +
+    li('<b>1. วัน–เวลาสอบ</b> ที่ท่านได้ตกลงไว้กับนักศึกษาแล้ว') +
+    li('<b>2. รูปแบบการสอบ</b> (เลือกข้อใดข้อหนึ่ง)') +
+    '<div style="margin:0 0 0 34px;">• สอบในตาราง ตามช่วงสอบที่มหาวิทยาลัยกำหนด<br>• จัดสอบในคาบเรียนเอง<br>• จัดสอบนอกเวลา<br>• สอบออนไลน์<br>• ไม่มีการสอบ</div>' +
+    li('<b>3. ข้อมูลอื่นที่ใช้กรอกในระบบ</b> เช่น จำนวนสมุดคำตอบ กระดาษ A4 เปล่า วิธีส่งข้อสอบ (ส่งไฟล์ในระบบ / นำมาเอง / ใช้ร่วมกับตอนอื่น) และหมายเหตุ') +
+    '<div style="margin:10px 0 0;">หลังจากเจ้าหน้าที่กรอกให้แล้ว ท่านสามารถเข้าระบบเพื่อดำเนินการขั้นตอนอื่นๆ ได้ตามที่กำหนด' + (fd ? ' (ส่งไฟล์ข้อสอบภายใน <b>' + fd + '</b>)' : '') + '</div>');
 }
 
 function remFileLinesHtml_(items, icon, color, text) {
@@ -430,7 +447,7 @@ function remRenderHtml_(rep, st, ctx) {
   var contact = remEsc_(st.contactEmail);
 
   var box1 = remBox_('#33518c', '#f3f6fc', 'ข้อมูลการสอบของท่านในระบบ (' + rep.total + ' ตอน)',
-    remSectionsBoxHtml_(rep));
+    remSectionsBoxHtml_(rep, ctx.ask));
   var box2 = remBox_('#0f7b8a', '#eefafb', 'สรุปไฟล์ข้อสอบ', remFileBoxHtml_(rep));
 
   var button = '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="left"><tr>' +
@@ -450,6 +467,7 @@ function remRenderHtml_(rep, st, ctx) {
     ' <b>เฉพาะตอนวิชาที่เลือกสอบกลางภาคตามตาราง (สอบ central) เท่านั้น</b>' + (filesDeadline ? ' ภายใน <b>' + filesDeadline + '</b>' : '') +
     ' จึงขอความกรุณาท่านเข้าตรวจสอบและดำเนินการตามความเหมาะสม ขอขอบพระคุณอย่างสูงมา ณ ที่นี้</p>' +
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">' +
+    (ctx.ask ? '<tr><td>' + remAskBoxHtml_(st, ctx) + '</td></tr>' + remGap_() : '') +
     '<tr><td>' + box1 + '</td></tr>' + remGap_() + '<tr><td>' + box2 + '</td></tr>' + remGap_() +
     '<tr><td align="left">' + button + '</td></tr></table>' +
     '<p style="margin:16px 0 0;font-size:15px;color:#6b7280;word-break:break-all;word-wrap:break-word;">หากปุ่มกดไม่ได้ คัดลอกลิงก์นี้ไปเปิดในเบราว์เซอร์: ' + url + '</p>' +
@@ -469,12 +487,22 @@ function remRenderText_(rep, st, ctx) {
   L.push('ขณะนี้ระบบเปิดให้ส่งไฟล์ข้อสอบและกรอก/แก้ไขข้อมูลส่วนอื่นที่ไม่ใช่วัน–เวลาสอบ (เช่น สมุดคำตอบ กระดาษ A4 เปล่า หมายเหตุ) ได้ ' +
          'เฉพาะตอนวิชาที่เลือกสอบกลางภาคตามตาราง (สอบ central) เท่านั้น' + (ctx.filesDeadlineText ? ' ภายใน ' + ctx.filesDeadlineText : ''));
   L.push('');
+  if (ctx.ask) {
+    L.push('[ขอความอนุเคราะห์: โปรดแจ้งข้อมูลการสอบของท่าน]');
+    L.push('ขณะนี้ระบบยังไม่มีข้อมูลการสอบของท่าน ขอความกรุณาตอบกลับอีเมลฉบับนี้ (หรือแจ้งที่ ' + st.contactEmail + ') เจ้าหน้าที่จะกรอกในระบบให้ตามที่ท่านแจ้ง');
+    L.push('  1. วัน–เวลาสอบที่ได้ตกลงไว้กับนักศึกษาแล้ว');
+    L.push('  2. รูปแบบการสอบ (เลือกข้อใดข้อหนึ่ง): สอบในตารางตามช่วงสอบที่มหาวิทยาลัยกำหนด / จัดสอบในคาบเรียนเอง / จัดสอบนอกเวลา / สอบออนไลน์ / ไม่มีการสอบ');
+    L.push('  3. ข้อมูลอื่นที่ใช้กรอกในระบบ เช่น จำนวนสมุดคำตอบ กระดาษ A4 เปล่า วิธีส่งข้อสอบ และหมายเหตุ');
+    L.push('หลังจากเจ้าหน้าที่กรอกให้แล้ว ท่านสามารถเข้าระบบเพื่อดำเนินการขั้นตอนอื่นๆ ได้ตามที่กำหนด' + (ctx.filesDeadlineText ? ' (ส่งไฟล์ข้อสอบภายใน ' + ctx.filesDeadlineText + ')' : ''));
+    L.push('');
+  }
   L.push('[ข้อมูลการสอบของท่านในระบบ: ' + rep.total + ' ตอน]');
   rep.sectionCourses.forEach(function (c) {
     L.push(c.code + ' ' + c.title);
     c.groups.forEach(function (g) {
       var labels = g.labels.join(', ');
-      if (g.src.kind === 'pending') L.push('  ! ~~' + labels + '~~ ตัดออก ไม่มีการจัดการสอบ เนื่องจากไม่มีการกรอกข้อมูล');
+      if (g.src.kind === 'pending' && ctx.ask) L.push('  ! ' + labels + ': รอข้อมูลจากท่าน (วัน–เวลาและรูปแบบการสอบ)');
+      else if (g.src.kind === 'pending') L.push('  ! ~~' + labels + '~~ ตัดออก ไม่มีการจัดการสอบ เนื่องจากไม่มีการกรอกข้อมูล');
       else if (g.src.kind === 'system') L.push('  ! ' + labels + ' (' + g.parts.join(' · ') + ') — ' + remSystemFillText_(g.src.ref));
       else L.push('  - ' + labels + ' (' + g.parts.join(' · ') + ')' + (g.src.kind === 'staff' ? ' — เจ้าหน้าที่บันทึกให้ตามที่ท่านแจ้ง' : ''));
     });
@@ -545,7 +573,8 @@ function remPlan_() {
   var emails = remRecipients_(rows, session.sessionId);
   var info = remSessionInfo_(session.sessionId), todayIso = Utilities.formatDate(new Date(), REM.TZ, 'yyyy-MM-dd');
   var filesLeft = info.filesLastDayIso ? (todayIso > info.filesLastDayIso ? -remDaysBetween_(info.filesLastDayIso, todayIso) : remDaysBetween_(todayIso, info.filesLastDayIso)) : null;
-  return { session: session, rows: rows, emails: emails, files: files, skipped: skip.skipped,
+  var ask = String(remSettings_().askSchedule || '').split(',').map(sibLower_).filter(function (x) { return x; });
+  return { session: session, rows: rows, emails: emails, files: files, skipped: skip.skipped, ask: ask,
            filesDeadlineText: info.filesLastDayIso ? remThaiDate_(info.filesLastDayIso) + ' เวลา ' + info.filesLastTime + ' น.' : '', filesDaysLeft: filesLeft,
            openText: remFmtDate_(info.openIso), pendingDays: info.openIso ? remDaysBetween_(info.openIso, todayIso) : null,
            deadlineText: info.lastDayIso ? remThaiDate_(info.lastDayIso) + ' เวลา ' + info.lastTime + ' น.' : '',
@@ -561,7 +590,8 @@ function remEffective_(st, plan) {
   return o;
 }
 function remCtx_(to, plan, nowText) {
-  return { name: remDisplayName_(to), nowText: nowText, pendingDays: plan.pendingDays, openText: plan.openText, daysLeft: plan.daysLeft, filesDeadlineText: plan.filesDeadlineText, filesDaysLeft: plan.filesDaysLeft };
+  return { name: remDisplayName_(to), nowText: nowText, pendingDays: plan.pendingDays, openText: plan.openText, daysLeft: plan.daysLeft, filesDeadlineText: plan.filesDeadlineText, filesDaysLeft: plan.filesDaysLeft,
+           ask: (plan.ask || []).indexOf(sibLower_(to)) >= 0 };
 }
 
 function remAssertReady_(st, forSend) {
@@ -607,6 +637,7 @@ function previewReminders() {
             ' คน) · โควตาอีเมลที่เหลือวันนี้ ' + MailApp.getRemainingDailyQuota() +
             ' · ลิงก์เว็บ: ' + (st.appUrl || 'ยังไม่ตั้ง') + ' · ผู้ส่ง: ' + (st.fromAddress || 'ยังไม่ตั้ง (จะปฏิเสธการส่ง)') + ' · ครบกำหนด (จากระบบ): ' + (st.deadlineText || 'ไม่พบ') + ' · ค้างมาแล้ว ' + plan.pendingDays + ' วัน (เปิดรอบ ' + plan.openText + ')' +
             ' · ส่งไฟล์ครบกำหนด ' + (plan.filesDeadlineText || 'ไม่พบ') + ' (เหลือ ' + plan.filesDaysLeft + ' วัน)' +
+            ' · ขอข้อมูลการสอบ (REM_ASK_SCHEDULE) ' + plan.ask.length + ' คน' +
             ' · ข้ามตอน ' + plan.skipped.length + ' (' + plan.skipped.map(function (x) { return x.key + ':' + x.why; }).join(', ') + ')';
   console.log(msg);
   return msg;

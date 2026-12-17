@@ -221,3 +221,16 @@ T('ข้ามตอนที่ปิด (Section_Exclusions) และตอ�
   assert.strictEqual(run(m3.ctx, `remSkipFilter_([{Section_Key:'x|131307|701|000',Course_Code:'131307'}], [], remSettings_().hold).skipped.length`), 0);
   assert.strictEqual(run(mk({ props: PROPS }).ctx, `remSkipFilter_([{Section_Key:'x|131307|701|000',Course_Code:'131307'}], [], remSettings_().hold).skipped.length`), 1);  // ค่าเริ่มต้นพัก 131307
 });
+
+T('อาจารย์ใหม่ (REM_ASK_SCHEDULE): กล่องขอวัน–เวลา/รูปแบบการสอบอยู่บนสุด, ตอนที่ว่างเป็น "รอข้อมูลจากท่าน" ไม่ใช่ "ตัดออก", คนอื่นไม่มีกล่อง', () => {
+  const m = mk({ props: Object.assign({}, PROPS, { REM_ASK_SCHEDULE: ' Sirada@cmu.ac.th ' }) }); m.ctx.ROWS = DATA;
+  const out = run(m.ctx, `(function(){ var plan = remPlan_(), st = remEffective_(remSettings_(), plan);
+    function one(e){ var rep = remBuildReport_(plan.rows, '${S}', e, plan.files), ctx = remCtx_(e, plan, 'x'); return { html: remRenderHtml_(rep, st, ctx), text: remRenderText_(rep, st, ctx), subj: remSubject_(rep, st, ctx) }; }
+    return { a: one('sirada@cmu.ac.th'), b: one('benj@cmu.ac.th'), pv: previewReminders() }; })()`);
+  for (const t of ['ขอความอนุเคราะห์: โปรดแจ้งข้อมูลการสอบของท่าน', 'วัน–เวลาสอบ</b> ที่ท่านได้ตกลงไว้กับนักศึกษา', 'สอบในตาราง ตามช่วงสอบที่มหาวิทยาลัยกำหนด', 'จัดสอบในคาบเรียนเอง', 'จัดสอบนอกเวลา', 'สอบออนไลน์', 'ไม่มีการสอบ',
+    'จำนวนสมุดคำตอบ', 'เจ้าหน้าที่จะกรอกข้อมูลในระบบให้', 'ดำเนินการขั้นตอนอื่นๆ ได้ตามที่กำหนด', '<b>รอข้อมูลจากท่าน</b>']) assert(out.a.html.includes(t), t);
+  assert(out.a.html.indexOf('ขอความอนุเคราะห์') < out.a.html.indexOf('ข้อมูลการสอบของท่านในระบบ') && !out.a.html.includes('ตัดออก ไม่มีการจัดการสอบ'));
+  assert(out.a.subj.includes('ขอความอนุเคราะห์แจ้งวัน–เวลาและรูปแบบการสอบ') && out.a.text.includes('[ขอความอนุเคราะห์') && out.a.text.includes('รอข้อมูลจากท่าน'));
+  assert(!out.b.html.includes('ขอความอนุเคราะห์') && out.b.html.includes('ตัดออก ไม่มีการจัดการสอบ') && !out.b.subj.includes('ขอความอนุเคราะห์'));
+  assert(out.pv.includes('ขอข้อมูลการสอบ (REM_ASK_SCHEDULE) 1 คน'));
+});
